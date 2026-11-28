@@ -360,28 +360,28 @@ internal class SchroederReverb(private val sampleRate: Int) {
         val mode = delayMode.coerceIn(0, 2)
         val feedbackControl = delayFeedbackPercent.coerceIn(0, 90) / 90f
         val modeFeedback = when (mode) {
-            // SHORT: exactly one clean, bright repeat.
-            0 -> 0f
-            // LONG: clearly separated repeats with a moderate, controlled decay.
-            1 -> (0.42f + feedbackControl * 0.25f).coerceIn(0.42f, 0.67f)
-            // DUB: restore the lower, tape-like regeneration used by the proven
-            // earlier voicing; excessive feedback was making MID+HIGH sound metallic.
-            else -> (0.28f + feedbackControl * 0.48f).coerceIn(0.28f, 0.76f)
+            // SHORT: one dominant, clean repeat with only a faint second repeat.
+            0 -> (0.02f + feedbackControl * 0.12f).coerceIn(0.02f, 0.14f)
+            // LONG: an articulate, clearly audible train of repeats.
+            1 -> (0.42f + feedbackControl * 0.34f).coerceIn(0.42f, 0.76f)
+            // DUB: stronger regeneration; tape-style saturation and damping below
+            // make the tail denser and progressively darker than LONG.
+            else -> (0.50f + feedbackControl * 0.38f).coerceIn(0.50f, 0.88f)
         }
         val tone = delayTonePercent.coerceIn(0, 100) / 100f
         val delayToneHz = when (mode) {
-            // Keep the short repeat crisp and nearly full-band.
-            0 -> 14000f + tone * 4000f
-            // LONG stays bright and articulate, so each repeat remains easy to hear.
-            1 -> 6500f + tone * 8000f
-            // DUB uses the earlier, darker tape-style roll-off to soften metallic
-            // upper-mid/high feedback, especially with MID and HIGH send selected.
-            else -> 700f + tone * 6000f
+            // SHORT: bright transient and almost full-band single repeat.
+            0 -> 15000f + tone * 3000f
+            // LONG: open, bright repeats that remain distinct through the tail.
+            1 -> 8000f + tone * 7500f
+            // DUB: deliberately darker tape-like repeats; each feedback pass
+            // loses more high frequency instead of resembling the clean LONG tail.
+            else -> 450f + tone * 4200f
         }
         val targetModeOutputGain = when (mode) {
             0 -> 1.00f
-            1 -> 1.16f
-            else -> 1.00f
+            1 -> 1.08f
+            else -> 0.96f
         }
         val delayToneAlpha = (1f - exp((-2.0 * PI * delayToneHz / sampleRate).toFloat())).coerceIn(0.001f, 1f)
         // Phase trim from the clock arrows is applied to the audible delay
@@ -657,8 +657,17 @@ internal class SchroederReverb(private val sampleRate: Int) {
             // history; while OFF the read clock may advance but the buffer is
             // never rewritten or regenerated.
             if (delayEnabled) {
+                val rawFeedback = delayFeedbackToneState * smoothedDelayFeedback
+                // Dub Echo gets a gentle tape-like soft saturation in its
+                // regeneration path. SHORT and LONG remain clean and linear.
+                val feedbackContribution = if (mode == 2) {
+                    val drivenFeedback = rawFeedback * 2.2f
+                    (drivenFeedback / (1f + abs(drivenFeedback))) * 0.72f
+                } else {
+                    rawFeedback
+                }
                 delayBuffer[safeWriteIndex] =
-                    (x * 0.68f + delayFeedbackToneState * smoothedDelayFeedback).coerceIn(-0.88f, 0.88f)
+                    (x * 0.68f + feedbackContribution).coerceIn(-0.88f, 0.88f)
             }
             delayWriteIndex = if (safeWriteIndex + 1 >= delayBuffer.size) 0 else safeWriteIndex + 1
             // Effect switches use the existing smoothed send levels as a short
