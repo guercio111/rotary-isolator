@@ -3017,29 +3017,24 @@ class MainActivity : Activity() {
                                             smoothedFxLatencyMs * 0.90f + measuredLatencyMs.toFloat() * 0.10f
                                         } else measuredLatencyMs.toFloat()
                                         fxOutputLatencyMs = smoothedFxLatencyMs
-                                        // Restore Build 918 startup ownership: if AUTO/LOCK has
-                                        // already acquired the musical phase, do not apply a second
-                                        // independent latency correction. Otherwise make the same
-                                        // one-shot measured correction as 918, through the shared
-                                        // phase setter so the normalized fader and HOLD snapshots
-                                        // remain independent.
+                                        // Keep route-latency compensation independent from the
+                                        // musical MASTER clock and from the user's normalized FX jog.
+                                        // AUTO/LOCK may already have acquired the beat phase, but the
+                                        // capture-to-playback route still adds physical latency to
+                                        // every FX subdivision. Track its measured inverse continuously;
+                                        // currentFxPhaseOffsetMs() wraps it into the selected FX cycle.
+                                        // This is especially important for short divisions such as 1/16,
+                                        // where a fixed or skipped startup correction is most audible.
+                                        fxAutoPhaseCompensationMs = -smoothedFxLatencyMs
                                         if (!fxStartupPhaseAligned) {
                                             fxStartupPhaseAligned = true
                                             handler.post {
-                                                if (!autoPhaseSynced && !delayClockLocked) {
-                                                    val phaseError = currentFxPhaseErrorMs()
-                                                    if (phaseError.isFinite()) {
-                                                        val period = currentFxPeriodMs().coerceAtLeast(1f)
-                                                        val correction = wrapFxPhaseOffsetMs(
-                                                            currentFxPhaseOffsetMs() - phaseError,
-                                                            period
-                                                        )
-                                                        setCurrentFxPhaseOffsetMs(correction)
-                                                        syncFxPhaseSeekToMeasuredPhase()
-                                                        refreshFxPhaseUi()
-                                                        scheduleUpdate()
-                                                    }
-                                                }
+                                                // Preserve the existing one-shot initialization path
+                                                // for the UI/fader state. The automatic route correction
+                                                // above already owns physical latency compensation.
+                                                syncFxPhaseSeekToMeasuredPhase()
+                                                refreshFxPhaseUi()
+                                                scheduleUpdate()
                                             }
                                         }
                                         val latencyNow = android.os.SystemClock.elapsedRealtime()
