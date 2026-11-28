@@ -184,6 +184,19 @@ class MainActivity : Activity() {
                 .coerceIn(-0.49f, 0.49f)
         }
     }
+    // The three extreme subdivisions need the phase correction to wrap around
+    // the selected cycle before applying the normalized trim. Clamping the
+    // absolute offset here can stop the jog early when auto compensation is
+    // already near one edge. Preserve the legacy path for the other divisions.
+    private fun adjustCurrentFxPhaseOffsetMs(deltaMs: Float) {
+        val period = currentFxPeriodMs().coerceAtLeast(1f)
+        val requested = currentFxPhaseOffsetMs() + deltaMs
+        if (delayDivision == 0 || delayDivision == 1 || delayDivision == 9) {
+            setCurrentFxPhaseOffsetMs(requested)
+        } else {
+            setCurrentFxPhaseOffsetMs(requested.coerceIn(-period * 0.49f, period * 0.49f))
+        }
+    }
     private fun currentFxPhaseErrorMs(): Float {
         val latency = fxOutputLatencyMs
         if (!latency.isFinite()) return Float.NaN
@@ -1923,7 +1936,7 @@ class MainActivity : Activity() {
             // hold a slightly different effective FX BPM, amplified at the extremes.
             val fxPeriodMs = currentFxPeriodMs().coerceAtLeast(1f)
             val stepMs = -fxPeriodMs * direction / 128f
-            setCurrentFxPhaseOffsetMs((currentFxPhaseOffsetMs() + stepMs).coerceIn(-fxPeriodMs * 0.49f, fxPeriodMs * 0.49f))
+            adjustCurrentFxPhaseOffsetMs(stepMs)
             refreshFxPhaseUi()
             // Keep the jog handle locked to the same measured phase used by
             // the yellow FX marker. The requested trim alone can point the hand
@@ -2196,8 +2209,7 @@ class MainActivity : Activity() {
                         // Full travel therefore spans one complete selected FX period,
                         // matching the phase-marker mapping and the arrow adjustment range.
                         val stepMs = -delta * fxPeriodMs / 200f
-                        setCurrentFxPhaseOffsetMs((currentFxPhaseOffsetMs() + stepMs)
-                            .coerceIn(-fxPeriodMs * 0.49f, fxPeriodMs * 0.49f))
+                        adjustCurrentFxPhaseOffsetMs(stepMs)
                         refreshFxPhaseUi()
                         bar?.invalidate()
                         fxBpmLastBeatIndex = Long.MIN_VALUE
