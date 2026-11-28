@@ -127,10 +127,10 @@ class MainActivity : Activity() {
     @Volatile private var delayBpmCorrection = 0f
     @Volatile private var autoBpmEnabled = false
     @Volatile private var delaySyncOffsetMs = 0f
-    // Shared FX-only phase trim stored as a normalized beat fraction, not milliseconds.
-    // This keeps the same fader position/range when switching between all 10 divisions.
-    // It never touches the master BeatEngine or BPM.
-    @Volatile private var fxPhaseOffsetFraction = 0f
+    // Shared FX phase trim is anchored to the MASTER beat, not to the selected
+    // subdivision. A division change therefore cannot rescale the correction.
+    // The value is a fraction of one full master beat and never changes MASTER BPM.
+    @Volatile private var fxPhaseOffsetBeatFraction = 0f
     // Automatic route-latency compensation stays in absolute milliseconds.
     // The normalized jog remains independent, so every unheld division receives
     // the same physical latency correction while preserving the fader's range.
@@ -157,6 +157,10 @@ class MainActivity : Activity() {
         if (wrapped < -period * 0.5f) wrapped += period
         return wrapped
     }
+    private fun masterBeatPeriodMs(): Float =
+        (60000f / delayBpm.coerceIn(60f, 180f)).coerceAtLeast(1f)
+    private fun sharedFxPhaseOffsetMs(): Float =
+        fxPhaseOffsetBeatFraction * masterBeatPeriodMs()
     private fun currentFxPhaseOffsetMs(): Float {
         val holds = phaseHoldEnabled
         val phases = phaseHoldPhase
@@ -165,11 +169,21 @@ class MainActivity : Activity() {
         return if (holds[index]) {
             phases[index] * period
         } else {
-            wrapFxPhaseOffsetMs(
-                wrapFxPhaseOffsetMs(fxAutoPhaseCompensationMs, period) + fxPhaseOffsetFraction * period,
-                period
-            )
+            wrapFxPhaseOffsetMs(fxAutoPhaseCompensationMs + sharedFxPhaseOffsetMs(), period)
         }
+    }
+    // Convert a requested phase in the selected FX cycle back to the nearest
+    // equivalent point on the shared MASTER beat. Choosing the nearest cycle
+    // preserves continuity even when the selected division is as short as 1/16.
+    private fun storeSharedFxPhaseOffsetMs(value: Float, selectedPeriodMs: Float) {
+        val masterPeriod = masterBeatPeriodMs()
+        val period = selectedPeriodMs.coerceAtLeast(1f)
+        val desiredUserPhase = wrapFxPhaseOffsetMs(value - fxAutoPhaseCompensationMs, period)
+        val previousUserPhase = sharedFxPhaseOffsetMs()
+        val cycleCount = ((previousUserPhase - desiredUserPhase) / period).roundToInt()
+        val continuousUserPhase = desiredUserPhase + cycleCount * period
+        fxPhaseOffsetBeatFraction =
+            (wrapFxPhaseOffsetMs(continuousUserPhase, masterPeriod) / masterPeriod).coerceIn(-0.49f, 0.49f)
     }
     private fun setCurrentFxPhaseOffsetMs(value: Float) {
         val index = delayDivision.coerceIn(0, 9)
@@ -179,9 +193,7 @@ class MainActivity : Activity() {
             phases[index] = (wrapFxPhaseOffsetMs(value, period) / period).coerceIn(-0.49f, 0.49f)
             phaseHoldPhase = phases
         } else {
-            val autoOffset = wrapFxPhaseOffsetMs(fxAutoPhaseCompensationMs, period)
-            fxPhaseOffsetFraction = (wrapFxPhaseOffsetMs(value - autoOffset, period) / period)
-                .coerceIn(-0.49f, 0.49f)
+            storeSharedFxPhaseOffsetMs(value, period)
         }
     }
     // The three extreme subdivisions need the phase correction to wrap around
@@ -2076,7 +2088,7 @@ class MainActivity : Activity() {
                 phaseHoldPhase = FloatArray(10)
                 repaintDivisionButtons?.invoke()
                 fxAutoPhaseCompensationMs = resetFxOffset
-                fxPhaseOffsetFraction = 0f
+                fxPhaseOffsetBeatFraction = 0f
                 fxBpmLastBeatIndex = Long.MIN_VALUE
                 refreshFxPhaseUi()
                 fxPhaseSeek?.progress = 100
@@ -2312,19 +2324,15 @@ class MainActivity : Activity() {
             val phases = phaseHoldPhase.copyOf()
             if (enabled[index]) {
                 if (delayDivision == index) {
-                    val period = currentFxPeriodMs().coerceAtLeast(1f)
-                    val autoOffset = wrapFxPhaseOffsetMs(fxAutoPhaseCompensationMs, period)
-                    fxPhaseOffsetFraction = (wrapFxPhaseOffsetMs(currentFxPhaseOffsetMs() - autoOffset, period) / period)
-                        .coerceIn(-0.49f, 0.49f)
+                    storeSharedFxPhaseOffsetMs(currentFxPhaseOffsetMs(), currentFxPeriodMs())
                 }
                 enabled[index] = false
             } else {
                 // Snapshot the phase this division currently uses, not the
                 // selected division's phase. This keeps HOLD independent per key.
                 val sourcePeriod = fxPeriodMsForDivision(index)
-                val autoOffset = wrapFxPhaseOffsetMs(fxAutoPhaseCompensationMs, sourcePeriod)
                 val sourceOffset = wrapFxPhaseOffsetMs(
-                    autoOffset + fxPhaseOffsetFraction * sourcePeriod,
+                    fxAutoPhaseCompensationMs + sharedFxPhaseOffsetMs(),
                     sourcePeriod
                 )
                 phases[index] = (sourceOffset / sourcePeriod).coerceIn(-0.49f, 0.49f)
@@ -2357,23 +2365,10 @@ class MainActivity : Activity() {
                     // Keep the TIME pointer on the rhythmic value just selected.
                     delayManualTimePercent = timePercentForDelayMs(fxPeriodMsForDivision(index))
                     delayTimeDial?.setValueExternally(delayManualTimePercent)
-                    // Build 918 kept one absolute phase trim across division changes.
-                    // Carry that shared (non-HOLD) offset into the new period instead
-                    // of reusing the same normalized fraction, which changes its timing.
+                    // The non-HOLD phase trim is anchored to the MASTER beat.
+                    // Do not convert or rescale it when selecting another division;
+                    // only the DSP's modulo for the new FX cycle changes.
                     // A division with HOLD enabled keeps its own independent snapshot.
-                    if (!phaseHoldEnabled[index]) {
-                        val oldPeriod = currentFxPeriodMs().coerceAtLeast(1f)
-                        val sharedOffset = wrapFxPhaseOffsetMs(
-                            wrapFxPhaseOffsetMs(fxAutoPhaseCompensationMs, oldPeriod) +
-                                fxPhaseOffsetFraction * oldPeriod,
-                            oldPeriod
-                        )
-                        val newPeriod = fxPeriodMsForDivision(index).coerceAtLeast(1f)
-                        val newAutoOffset = wrapFxPhaseOffsetMs(fxAutoPhaseCompensationMs, newPeriod)
-                        fxPhaseOffsetFraction = (
-                            wrapFxPhaseOffsetMs(sharedOffset - newAutoOffset, newPeriod) / newPeriod
-                        ).coerceIn(-0.49f, 0.49f)
-                    }
                     delayDivision = index
                     phaseJogLastProgress = 100
                     fxPhaseSeek?.progress = 100
