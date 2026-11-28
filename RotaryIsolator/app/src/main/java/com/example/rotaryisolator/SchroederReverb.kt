@@ -614,24 +614,12 @@ internal class SchroederReverb(private val sampleRate: Int) {
             )
             val oldTapGain: Float
             val newTapGain: Float
-            if (delayDivisionSwitch) {
-                val halfLength = (delayTransitionLength / 2).coerceAtLeast(1)
-                if (delayTransitionPosition < halfLength) {
-                    val fade = (delayTransitionPosition.toFloat() / halfLength).coerceIn(0f, 1f)
-                    val smoothFade = fade * fade * (3f - 2f * fade)
-                    oldTapGain = 1f - smoothFade
-                    newTapGain = 0f
-                } else {
-                    val fade = ((delayTransitionPosition - halfLength).toFloat() /
-                        (delayTransitionLength - halfLength).coerceAtLeast(1)).coerceIn(0f, 1f)
-                    val smoothFade = fade * fade * (3f - 2f * fade)
-                    oldTapGain = 0f
-                    newTapGain = smoothFade
-                }
-            } else {
-                oldTapGain = 1f - transitionBlend
-                newTapGain = transitionBlend
-            }
+            // Use an overlapping, complementary crossfade for division changes.
+            // The former fade-out-then-fade-in split created a brief zero-gain gap
+            // between taps, which could sound like a metallic interruption.
+            // Keep the same smooth transition curve used for continuous changes.
+            oldTapGain = 1f - transitionBlend
+            newTapGain = transitionBlend
             val delayedForFeedback =
                 oldFeedbackTap * oldTapGain + newFeedbackTap * newTapGain
             val delayed = oldOutputTap * oldTapGain + newOutputTap * newTapGain
