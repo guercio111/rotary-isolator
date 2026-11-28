@@ -423,14 +423,20 @@ internal class SchroederReverb(private val sampleRate: Int) {
             fxPhaseOffsetMs.coerceIn(-fxPhasePeriodMs * 0.49f, fxPhasePeriodMs * 0.49f) *
                 sampleRate / 1000f
         )
-        // Fast subdivisions need the phase read head to settle well inside one FX cycle.
-        // A fixed 25 ms time constant is almost a full 1/16-note at typical tempos,
-        // so the applied phase lags and the FX phase indicators appear to wander.
-        // Scale smoothing with the selected division, capped at the former 25 ms
-        // for longer notes, while keeping a small floor to avoid abrupt jumps.
-        val fxPhaseSmoothingSeconds = (fxPhasePeriodMs / 1000f * 0.08f)
+        // During a division handoff, settle the new phase correction within the
+        // same crossfade that changes the delay tap. Four smoothing time constants
+        // fit inside the handoff, avoiding a second audible phase movement afterward.
+        // Outside a handoff, retain division-scaled smoothing for steady operation.
+        val steadyPhaseSmoothingSeconds = (fxPhasePeriodMs / 1000f * 0.08f)
             .coerceIn(0.0015f, 0.025f)
-        val fxPhaseDelaySmoothing = (1.0 - exp(-1.0 / (sampleRate * fxPhaseSmoothingSeconds))).toFloat()
+        val handoffSeconds = delayTransitionLength.toFloat() / sampleRate
+        val fxPhaseSmoothingSeconds = if (delayDivisionSwitch) {
+            (handoffSeconds * 0.25f).coerceIn(0.0005f, 0.01f)
+        } else {
+            steadyPhaseSmoothingSeconds
+        }
+        val fxPhaseDelaySmoothing =
+            (1.0 - exp(-1.0 / (sampleRate * fxPhaseSmoothingSeconds))).toFloat()
         val requestedDivision = delayDivision.coerceIn(0, 9)
         if (requestedDivision != activeDelayDivision) {
             // Beat-division changes are discrete. If another handoff is already
@@ -502,10 +508,9 @@ internal class SchroederReverb(private val sampleRate: Int) {
         // repeats as the cutoff is lowered, while remaining stable at both extremes.
         val targetReverbDamping = exp((-2.0 * PI * requestedLp / sampleRate).toFloat())
 
-        // Do not move the phase read head in the same audio block as a beat-tap
-        // handoff. The normalized phase target can change when the division changes;
-        // applying both ramps together creates an audible metallic sweep.
-        val freezePhaseOffsetForBlock = delayDivisionSwitch
+        // Move the phase read head together with the dual-tap handoff. The faster
+        // handoff-specific smoothing above keeps this movement controlled and lets
+        // the new phase settle before the old tap is fully faded out.
         for (i in 0 until count) {
             val source = input[i] / 32768f
 
@@ -610,10 +615,8 @@ internal class SchroederReverb(private val sampleRate: Int) {
             wet *= 0.375f
             for (diffuser in outputDiffusers) wet = diffuser.tick(wet)
 
-            if (!freezePhaseOffsetForBlock) {
-                smoothedFxPhaseOffsetSamples +=
-                    (targetFxPhaseOffsetSamples - smoothedFxPhaseOffsetSamples) * fxPhaseDelaySmoothing
-            }
+            smoothedFxPhaseOffsetSamples +=
+                (targetFxPhaseOffsetSamples - smoothedFxPhaseOffsetSamples) * fxPhaseDelaySmoothing
             val phaseOffsetSamples = smoothedFxPhaseOffsetSamples
             val transitionProgress = (delayTransitionPosition.toFloat() / delayTransitionLength).coerceIn(0f, 1f)
             val transitionBlend = transitionProgress * transitionProgress * (3f - 2f * transitionProgress)
