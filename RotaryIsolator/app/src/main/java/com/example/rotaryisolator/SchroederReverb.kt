@@ -408,7 +408,7 @@ internal class SchroederReverb(private val sampleRate: Int) {
         val delayInputGain = when (mode) {
             0 -> 0.70f
             1 -> 0.62f
-            else -> 0.66f
+            else -> 0.74f
         }
         val delayToneHz = when (mode) {
             // SHORT: bright transient and almost full-band single repeat.
@@ -422,7 +422,7 @@ internal class SchroederReverb(private val sampleRate: Int) {
         val targetModeOutputGain = when (mode) {
             0 -> 1.00f
             1 -> 0.94f
-            else -> 1.02f
+            else -> 1.28f
         }
         val delayToneAlpha = (1f - exp((-2.0 * PI * delayToneHz / sampleRate).toFloat())).coerceIn(0.001f, 1f)
         // Dub's three rhythmic voices have a deliberate spectral hierarchy:
