@@ -196,18 +196,11 @@ class MainActivity : Activity() {
             storeSharedFxPhaseOffsetMs(value, period)
         }
     }
-    // The three extreme subdivisions need the phase correction to wrap around
-    // the selected cycle before applying the normalized trim. Clamping the
-    // absolute offset here can stop the jog early when auto compensation is
-    // already near one edge. Preserve the legacy path for the other divisions.
+    // Phase jog is cyclic for every subdivision: crossing one edge wraps
+    // smoothly to the equivalent phase on the opposite edge. Never clamp a
+    // subset of divisions, since that makes the arrows behave inconsistently.
     private fun adjustCurrentFxPhaseOffsetMs(deltaMs: Float) {
-        val period = currentFxPeriodMs().coerceAtLeast(1f)
-        val requested = currentFxPhaseOffsetMs() + deltaMs
-        if (delayDivision == 0 || delayDivision == 1 || delayDivision == 9) {
-            setCurrentFxPhaseOffsetMs(requested)
-        } else {
-            setCurrentFxPhaseOffsetMs(requested.coerceIn(-period * 0.49f, period * 0.49f))
-        }
+        setCurrentFxPhaseOffsetMs(currentFxPhaseOffsetMs() + deltaMs)
     }
     private fun currentFxPhaseErrorMs(): Float {
         val latency = fxOutputLatencyMs
