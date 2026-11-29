@@ -44,21 +44,27 @@ public final class BeatEngine {
     }
 
     /** Symmetric turntable pitch control: -10% to +10%, zero at center. */
+    private float effectiveClockBpm(float baseBpm) {
+        if (baseBpm <= 0f) return 0f;
+        // Keep the detector, LOCK clock, UI and delay DSP on the same supported
+        // operating range. Previously the detector period could exceed 180 BPM
+        // while the DSP input was clamped to 180, creating a split clock at PITCH.
+        return Math.max(60f, Math.min(180f, baseBpm * (1f + pitchPercent / 100f)));
+    }
+
     public synchronized void setPitchPercent(float percent) {
         pitchPercent = Math.max(-10f, Math.min(10f, percent));
-        if (clockFrozen && lockedBpm > 0f) {
-            lockedPeriodMs = 60000.0 / (lockedBpm * (1.0 + pitchPercent / 100.0));
-            periodMs = lockedPeriodMs;
-        } else if (detectedBpm > 0f) {
-            periodMs = 60000.0 / (detectedBpm * (1.0 + pitchPercent / 100.0));
+        float baseBpm = clockFrozen && lockedBpm > 0f ? lockedBpm : detectedBpm;
+        float effectiveBpm = effectiveClockBpm(baseBpm);
+        if (effectiveBpm > 0f) {
+            periodMs = 60000.0 / effectiveBpm;
+            if (clockFrozen) lockedPeriodMs = periodMs;
         }
     }
     public synchronized float getDetectedBpm() { return detectedBpm; }
     public synchronized float getConfidence() { return confidence; }
     public synchronized float getClockBpm() {
-        if (clockFrozen && lockedBpm > 0f) return lockedBpm * (1f + pitchPercent / 100f);
-        if (detectedBpm <= 0f) return 0f;
-        return Math.max(50f, Math.min(250f, detectedBpm * (1f + pitchPercent / 100f)));
+        return effectiveClockBpm(clockFrozen && lockedBpm > 0f ? lockedBpm : detectedBpm);
     }
     public synchronized boolean isLocked() { return clockFrozen; }
     public synchronized long getPhaseMs() { return phaseMs; }
@@ -111,8 +117,8 @@ public final class BeatEngine {
     /** Freeze/unfreeze the tempo clock. Detection continues in the background. */
     public synchronized void setClockLocked(boolean value) {
         if (value && !clockFrozen && periodMs > 0.0) {
-            lockedBpm = Math.max(50f, Math.min(250f, detectedBpm));
-            lockedPeriodMs = 60000.0 / (lockedBpm * (1.0 + pitchPercent / 100.0));
+            lockedBpm = detectedBpm;
+            lockedPeriodMs = 60000.0 / effectiveClockBpm(lockedBpm);
             periodMs = lockedPeriodMs;
         } else if (!value) {
             lockedBpm = 0f;
