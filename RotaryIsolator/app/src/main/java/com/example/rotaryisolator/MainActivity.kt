@@ -2936,7 +2936,8 @@ class MainActivity : Activity() {
             captureDiag("I/O avviato: rate=$sampleRate minInBuffer=$minBuffer inBuffer=${maxOf(minBuffer * 2, 8192)} minOutBuffer=$minOut outBuffer=${maxOf(minOut * 2, 8192)} recordState=${record.state} recordingState=${record.recordingState} trackState=${track.state} playState=${track.playState}")
             captureRunning = true
             captureThread = Thread({
-                val buffer = ShortArray(2048)
+                // Smaller audio blocks reduce FX band-switch command latency without changing BPM logic.
+                val buffer = ShortArray(1024)
                 val wetBuffer = ShortArray(buffer.size)
                 val processor = parallelReverbProcessor ?: return@Thread
                 var lastUi = 0L
