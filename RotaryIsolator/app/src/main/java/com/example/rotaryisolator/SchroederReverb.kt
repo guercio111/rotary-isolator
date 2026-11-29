@@ -190,6 +190,8 @@ internal class SchroederReverb(private val sampleRate: Int) {
     // low-cut keep the regenerated echoes spacious without muddy bass build-up.
     private var dubSecondaryToneState = 0f
     private var dubTertiaryToneState = 0f
+    private var smoothedDubSecondaryToneAlpha = 0f
+    private var smoothedDubTertiaryToneAlpha = 0f
     private var activeDelayMode = -1
     private var dubHighPassX = 0f
     private var dubHighPassY = 0f
@@ -290,6 +292,8 @@ internal class SchroederReverb(private val sampleRate: Int) {
         delayFeedbackToneState = 0f
         dubSecondaryToneState = 0f
         dubTertiaryToneState = 0f
+        smoothedDubSecondaryToneAlpha = 0f
+        smoothedDubTertiaryToneAlpha = 0f
         activeDelayMode = -1
         dubHighPassX = 0f
         dubHighPassY = 0f
@@ -396,7 +400,7 @@ internal class SchroederReverb(private val sampleRate: Int) {
             1 -> (0.42f + feedbackControl * 0.34f).coerceIn(0.42f, 0.76f)
             // DUB: lower regeneration than LONG, with a more deliberate
             // cascading decay. The multi-tap rhythm supplies motion, not excess gain.
-            else -> (0.26f + feedbackControl * 0.30f).coerceIn(0.26f, 0.56f)
+            else -> (0.24f + feedbackControl * 0.28f).coerceIn(0.24f, 0.52f)
         }
         val tone = delayTonePercent.coerceIn(0, 100) / 100f
         val delayToneHz = when (mode) {
@@ -414,6 +418,15 @@ internal class SchroederReverb(private val sampleRate: Int) {
             else -> 0.96f
         }
         val delayToneAlpha = (1f - exp((-2.0 * PI * delayToneHz / sampleRate).toFloat())).coerceIn(0.001f, 1f)
+        // Dub's three rhythmic voices have a deliberate spectral hierarchy:
+        // the straight hit stays present, the dotted hit is warmer, and the
+        // two-beat return is darker. This makes the rhythm audible as a phrase.
+        val dubSecondaryToneHz = (delayToneHz * 0.70f).coerceIn(1500f, 5200f)
+        val dubTertiaryToneHz = (delayToneHz * 0.45f).coerceIn(1000f, 3400f)
+        val dubSecondaryToneAlpha = (1f - exp((-2.0 * PI * dubSecondaryToneHz / sampleRate).toFloat()))
+            .coerceIn(0.001f, 1f)
+        val dubTertiaryToneAlpha = (1f - exp((-2.0 * PI * dubTertiaryToneHz / sampleRate).toFloat()))
+            .coerceIn(0.001f, 1f)
         // Dub has its own feedback band: open enough to retain presence, but
         // progressively softened on each regeneration. A separate low-cut is
         // applied below so bass energy cannot accumulate into a muddy tail.
@@ -633,6 +646,10 @@ internal class SchroederReverb(private val sampleRate: Int) {
                 (delayToneAlpha - smoothedDelayToneAlpha) * delayParameterSmoothing
             smoothedDelayFeedbackToneAlpha +=
                 (delayFeedbackToneAlpha - smoothedDelayFeedbackToneAlpha) * delayParameterSmoothing
+            smoothedDubSecondaryToneAlpha +=
+                (dubSecondaryToneAlpha - smoothedDubSecondaryToneAlpha) * delayParameterSmoothing
+            smoothedDubTertiaryToneAlpha +=
+                (dubTertiaryToneAlpha - smoothedDubTertiaryToneAlpha) * delayParameterSmoothing
             smoothedDelayOutputGain +=
                 (targetModeOutputGain - smoothedDelayOutputGain) * delayParameterSmoothing
             val safePreDelayWrite = Math.floorMod(reverbPreDelayWriteIndex, reverbPreDelayBuffer.size)
@@ -727,18 +744,18 @@ internal class SchroederReverb(private val sampleRate: Int) {
                         (feedbackDelaySamples * 1.5f).coerceIn(1f, (delayBuffer.size - 2).toFloat())
                     )
                     dubSecondaryToneState +=
-                        smoothedDelayFeedbackToneAlpha * (dubSecondaryTap - dubSecondaryToneState)
+                        smoothedDubSecondaryToneAlpha * (dubSecondaryTap - dubSecondaryToneState)
                     // Blend rather than add the heads: keep regeneration gain bounded.
                     val dubTertiaryTap = readDelayTap(
                         (feedbackDelaySamples * 2.0f).coerceIn(1f, (delayBuffer.size - 2).toFloat())
                     )
                     dubTertiaryToneState +=
-                        smoothedDelayFeedbackToneAlpha * (dubTertiaryTap - dubTertiaryToneState)
+                        smoothedDubTertiaryToneAlpha * (dubTertiaryTap - dubTertiaryToneState)
                     // Three rhythmically related voices (straight, dotted and
                     // two-beat) create a recognizable dub bounce. Their weights
                     // sum to unity, so the feedback loop remains bounded.
-                    val dubMultiTap = delayFeedbackToneState * 0.50f +
-                        dubSecondaryToneState * 0.32f + dubTertiaryToneState * 0.18f
+                    val dubMultiTap = delayFeedbackToneState * 0.36f +
+                        dubSecondaryToneState * 0.42f + dubTertiaryToneState * 0.22f
                     // Gentle low-cut removes accumulated sub/bass energy without
                     // thinning the first echo or changing LOW/MID/HIGH input routing.
                     val dubHighPassed = dubHighPassAlpha *
@@ -773,6 +790,8 @@ internal class SchroederReverb(private val sampleRate: Int) {
                     delayFeedbackToneState = 0f
                     dubSecondaryToneState = 0f
                     dubTertiaryToneState = 0f
+                    smoothedDubSecondaryToneAlpha = 0f
+                    smoothedDubTertiaryToneAlpha = 0f
                     dubHighPassX = 0f
                     dubHighPassY = 0f
                     dubSendHighPassX = 0f
@@ -799,8 +818,8 @@ internal class SchroederReverb(private val sampleRate: Int) {
             // Long remains a clean, evenly spaced repeat train; Dub has a
             // deliberately syncopated, cascading rhythmic pattern.
             val delayWet = if (mode == 2) {
-                delayToneState * 0.50f + dubSecondaryToneState * 0.32f +
-                    dubTertiaryToneState * 0.18f
+                delayToneState * 0.36f + dubSecondaryToneState * 0.42f +
+                    dubTertiaryToneState * 0.22f
             } else {
                 delayToneState
             }
