@@ -425,20 +425,13 @@ internal class SchroederReverb(private val sampleRate: Int) {
         // Phase trim from the clock arrows is applied to the audible delay
         // read head as well as the beat lamps; the transition below crossfades it.
         val beatPeriodMs = 60000f / delayBpm.coerceIn(60f, 180f)
-        // The 1/16 subdivision is shorter than the absolute phase correction
-        // accumulated by the master clock on some routes. Reduce that correction
-        // into the selected FX cycle before applying it to the delay interval;
-        // otherwise a valid master-phase correction can become several 1/16 cycles
-        // and push the audible tap away from the requested subdivision.
+        // Output-latency phase correction is expressed in the selected FX
+        // cycle for every division. Wrap to the nearest equivalent phase rather
+        // than clamping long subdivisions or leaving short ones uncorrected.
         val fxPhasePeriodMs = beatPeriodMs * beatFraction
-        val divisionSyncOffsetMs = if (delayDivision == 0) {
-            var wrapped = delaySyncOffsetMs % fxPhasePeriodMs
-            if (wrapped > fxPhasePeriodMs * 0.5f) wrapped -= fxPhasePeriodMs
-            if (wrapped < -fxPhasePeriodMs * 0.5f) wrapped += fxPhasePeriodMs
-            wrapped
-        } else {
-            delaySyncOffsetMs.coerceIn(-250f, 250f)
-        }
+        var divisionSyncOffsetMs = delaySyncOffsetMs % fxPhasePeriodMs
+        if (divisionSyncOffsetMs > fxPhasePeriodMs * 0.5f) divisionSyncOffsetMs -= fxPhasePeriodMs
+        if (divisionSyncOffsetMs < -fxPhasePeriodMs * 0.5f) divisionSyncOffsetMs += fxPhasePeriodMs
         val requestedDelayMs = if (delayManualMode) {
             delayManualTimeMs.coerceIn(30f, 8000f)
         } else {
