@@ -389,11 +389,11 @@ internal class SchroederReverb(private val sampleRate: Int) {
         val feedbackControl = delayFeedbackPercent.coerceIn(0, 90) / 90f
         val modeFeedback = when (mode) {
             // SHORT: one clean repeat with restrained regeneration.
-            0 -> (0.02f + feedbackControl * 0.12f).coerceIn(0.02f, 0.14f)
+            0 -> (0.015f + feedbackControl * 0.105f).coerceIn(0.015f, 0.12f)
             // LONG: bright, evenly spaced repeat train.
-            1 -> (0.42f + feedbackControl * 0.34f).coerceIn(0.42f, 0.76f)
+            1 -> (0.50f + feedbackControl * 0.32f).coerceIn(0.50f, 0.82f)
             // DUB: stronger colored regeneration, always below unity.
-            else -> (0.30f + feedbackControl * 0.30f).coerceIn(0.30f, 0.60f)
+            else -> (0.34f + feedbackControl * 0.32f).coerceIn(0.34f, 0.66f)
         }
         val tone = delayTonePercent.coerceIn(0, 100) / 100f
         // Shared nominal injection and output calibration across all voicings.
@@ -403,22 +403,22 @@ internal class SchroederReverb(private val sampleRate: Int) {
             0 -> 15000f + tone * 3000f
             1 -> 8000f + tone * 7500f
             // Keep the first Dub repeat present; color develops in its feedback.
-            else -> 10500f + tone * 7500f
+            else -> 6200f + tone * 5200f
         }
         val targetModeOutputGain = 1.00f
         val delayToneAlpha = (1f - exp((-2.0 * PI * delayToneHz / sampleRate).toFloat())).coerceIn(0.001f, 1f)
         // The Dub regeneration is darker than its first repeat, progressively
         // softening the tail while retaining a clear initial hit.
         val delayFeedbackToneHz = if (mode == 2) {
-            3800f + tone * 6200f
+            2600f + tone * 3400f
         } else {
             delayToneHz
         }
-        val dubHighPassHz = 85f + tone * 110f
+        val dubHighPassHz = 150f + tone * 210f
         val dubHighPassAlpha = exp((-2.0 * PI * dubHighPassHz / sampleRate).toFloat())
         // RMX-1000-style spectral focus: low TONE keeps nearly the whole
         // spectrum; higher TONE progressively removes lows from the echo send.
-        val dubSendHighPassHz = 45f + tone * tone * 380f
+        val dubSendHighPassHz = 90f + tone * tone * 560f
         val dubSendHighPassAlpha = exp((-2.0 * PI * dubSendHighPassHz / sampleRate).toFloat())
         val delayFeedbackToneAlpha = (1f - exp((-2.0 * PI * delayFeedbackToneHz / sampleRate).toFloat()))
             .coerceIn(0.001f, 1f)
@@ -710,8 +710,8 @@ internal class SchroederReverb(private val sampleRate: Int) {
                     dubHighPassY = dubHighPassed
                     // Very mild tape-style soft rounding, intentionally far below
                     // the previous saturated version that produced metallic grit.
-                    val driven = dubHighPassed * 1.10f
-                    val rounded = driven / (1f + abs(driven) * 0.08f)
+                    val driven = dubHighPassed * 1.65f
+                    val rounded = driven / (1f + abs(driven) * 0.34f)
                     rounded * smoothedDelayFeedback
                 } else {
                     delayFeedbackToneState * smoothedDelayFeedback
