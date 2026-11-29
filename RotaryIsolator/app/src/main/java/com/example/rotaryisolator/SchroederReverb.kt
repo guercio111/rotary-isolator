@@ -729,6 +729,9 @@ internal class SchroederReverb(private val sampleRate: Int) {
                     delayWriteIndex = 0
                     delayToneState = 0f
                     delayFeedbackToneState = 0f
+                    dubSecondaryToneState = 0f
+                    dubHighPassX = 0f
+                    dubHighPassY = 0f
                     // Snap the signed trim at silence so no previous clock phase
                     // can survive RST/SKIP and reappear after the fade.
                     smoothedFxPhaseOffsetSamples = targetFxPhaseOffsetSamples
