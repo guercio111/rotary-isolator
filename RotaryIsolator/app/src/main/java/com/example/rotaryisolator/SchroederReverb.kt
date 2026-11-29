@@ -191,6 +191,9 @@ internal class SchroederReverb(private val sampleRate: Int) {
     private var activeDelayMode = -1
     private var dubHighPassX = 0f
     private var dubHighPassY = 0f
+    // Additional gentle low-pass in the Dub feedback path removes upper-mid
+    // resonant edge on long rhythmic divisions without changing the beat tap.
+    private var dubFeedbackSoftY = 0f
     // Dub spectral focus: a separate input high-pass moves from near-full-band
     // toward a mid/high and then high-focused echo as TONE is raised.
     private var dubSendHighPassX = 0f
@@ -290,6 +293,7 @@ internal class SchroederReverb(private val sampleRate: Int) {
         activeDelayMode = -1
         dubHighPassX = 0f
         dubHighPassY = 0f
+        dubFeedbackSoftY = 0f
         dubSendHighPassX = 0f
         dubSendHighPassY = 0f
         delayTargetCandidateSamples = sampleRate * 0.5f
@@ -418,6 +422,9 @@ internal class SchroederReverb(private val sampleRate: Int) {
         val dubHighPassAlpha = exp((-2.0 * PI * dubHighPassHz / sampleRate).toFloat())
         // RMX-1000-style spectral focus: low TONE keeps nearly the whole
         // spectrum; higher TONE progressively removes lows from the echo send.
+        val dubFeedbackSoftHz = 3200f + tone * 1800f
+        val dubFeedbackSoftAlpha = (1f - exp((-2.0 * PI * dubFeedbackSoftHz / sampleRate).toFloat()))
+            .coerceIn(0.001f, 1f)
         val dubSendHighPassHz = 90f + tone * tone * 560f
         val dubSendHighPassAlpha = exp((-2.0 * PI * dubSendHighPassHz / sampleRate).toFloat())
         val delayFeedbackToneAlpha = (1f - exp((-2.0 * PI * delayFeedbackToneHz / sampleRate).toFloat()))
@@ -708,16 +715,18 @@ internal class SchroederReverb(private val sampleRate: Int) {
                         (dubHighPassY + delayFeedbackToneState - dubHighPassX)
                     dubHighPassX = delayFeedbackToneState
                     dubHighPassY = dubHighPassed
-                    // Very mild tape-style soft rounding, intentionally far below
-                    // the previous saturated version that produced metallic grit.
-                    val driven = dubHighPassed * 1.65f
-                    val rounded = driven / (1f + abs(driven) * 0.34f)
-                    rounded * smoothedDelayFeedback
+                    // Keep the feedback linear: nonlinear rounding can add
+                    // upper harmonics that become metallic on long 8/16 divisions.
+                    // A second gentle low-pass softens the regeneration instead.
+                    dubFeedbackSoftY += dubFeedbackSoftAlpha * (dubHighPassed - dubFeedbackSoftY)
+                    dubFeedbackSoftY * smoothedDelayFeedback
                 } else {
                     delayFeedbackToneState * smoothedDelayFeedback
                 }
+                // Keep headroom in floating point instead of hard-clipping each
+                // feedback write; the return limiter remains the final safety boundary.
                 delayBuffer[safeWriteIndex] =
-                    (delayInput * smoothedDelayInputGain + feedbackContribution).coerceIn(-0.88f, 0.88f)
+                    delayInput * smoothedDelayInputGain + feedbackContribution
             }
             delayWriteIndex = if (safeWriteIndex + 1 >= delayBuffer.size) 0 else safeWriteIndex + 1
             // Effect switches use the existing smoothed send levels as a short
@@ -736,6 +745,7 @@ internal class SchroederReverb(private val sampleRate: Int) {
                     delayFeedbackToneState = 0f
                     dubHighPassX = 0f
                     dubHighPassY = 0f
+                    dubFeedbackSoftY = 0f
                     dubSendHighPassX = 0f
                     dubSendHighPassY = 0f
                     // Snap the signed trim at silence so no previous clock phase
