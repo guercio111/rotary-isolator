@@ -191,6 +191,10 @@ internal class SchroederReverb(private val sampleRate: Int) {
     private var dubSecondaryToneState = 0f
     private var dubHighPassX = 0f
     private var dubHighPassY = 0f
+    // Dub spectral focus: a separate input high-pass moves from near-full-band
+    // toward a mid/high and then high-focused echo as TONE is raised.
+    private var dubSendHighPassX = 0f
+    private var dubSendHighPassY = 0f
     // Coalesce continuous BPM/TIME/phase adjustments. A delay tap is moved only
     // after the requested time has settled, avoiding repeated 120 ms mute ramps
     // while the user is turning a control or the clock is making small corrections.
@@ -285,6 +289,8 @@ internal class SchroederReverb(private val sampleRate: Int) {
         dubSecondaryToneState = 0f
         dubHighPassX = 0f
         dubHighPassY = 0f
+        dubSendHighPassX = 0f
+        dubSendHighPassY = 0f
         delayTargetCandidateSamples = sampleRate * 0.5f
         delayTargetStableSamples = 0
         smoothedDelayFeedback = 0f
@@ -400,12 +406,18 @@ internal class SchroederReverb(private val sampleRate: Int) {
         // progressively softened on each regeneration. A separate low-cut is
         // applied below so bass energy cannot accumulate into a muddy tail.
         val delayFeedbackToneHz = if (mode == 2) {
-            1800f + tone * 3200f
+            // Keep the regeneration open; TONE's high-pass focus below does
+            // the spectral selection, while this low-pass only rounds the tail.
+            4500f + tone * 9000f
         } else {
             delayToneHz
         }
         val dubHighPassHz = 130f + tone * 90f
         val dubHighPassAlpha = exp((-2.0 * PI * dubHighPassHz / sampleRate).toFloat())
+        // RMX-1000-style spectral focus: low TONE keeps nearly the whole
+        // spectrum; higher TONE progressively removes lows from the echo send.
+        val dubSendHighPassHz = 60f + tone * 1740f
+        val dubSendHighPassAlpha = exp((-2.0 * PI * dubSendHighPassHz / sampleRate).toFloat())
         val delayFeedbackToneAlpha = (1f - exp((-2.0 * PI * delayFeedbackToneHz / sampleRate).toFloat()))
             .coerceIn(0.001f, 1f)
         // Phase trim from the clock arrows is applied to the audible delay
@@ -683,6 +695,15 @@ internal class SchroederReverb(private val sampleRate: Int) {
             // history; while OFF the read clock may advance but the buffer is
             // never rewritten or regenerated.
             if (delayEnabled) {
+                val delayInput = if (mode == 2) {
+                    val highPassed = dubSendHighPassAlpha *
+                        (dubSendHighPassY + x - dubSendHighPassX)
+                    dubSendHighPassX = x
+                    dubSendHighPassY = highPassed
+                    highPassed
+                } else {
+                    x
+                }
                 val feedbackContribution = if (mode == 2) {
                     // A second 3/2-time head is heard only in Dub's regeneration:
                     // it creates the characteristic bouncing/syncopated tail while
@@ -712,7 +733,7 @@ internal class SchroederReverb(private val sampleRate: Int) {
                     delayFeedbackToneState * smoothedDelayFeedback
                 }
                 delayBuffer[safeWriteIndex] =
-                    (x * 0.68f + feedbackContribution).coerceIn(-0.88f, 0.88f)
+                    (delayInput * 0.68f + feedbackContribution).coerceIn(-0.88f, 0.88f)
             }
             delayWriteIndex = if (safeWriteIndex + 1 >= delayBuffer.size) 0 else safeWriteIndex + 1
             // Effect switches use the existing smoothed send levels as a short
@@ -750,7 +771,15 @@ internal class SchroederReverb(private val sampleRate: Int) {
             }
             // Build 861 return gain restores the original strong, full-bodied wet level.
             val reverbReturn = wet * 1.55f
-            val delayReturn = delayToneState * smoothedDelayMix * 1.28f * smoothedDelayOutputGain * delayResetGain
+            // Dub's dotted 3/2 tap is now an audible second voice, not merely
+            // hidden inside regeneration. The blend stays conservative to keep
+            // the main beat clear while giving Dub its own syncopated identity.
+            val delayWet = if (mode == 2) {
+                delayToneState * 0.72f + dubSecondaryToneState * 0.28f
+            } else {
+                delayToneState
+            }
+            val delayReturn = delayWet * smoothedDelayMix * 1.28f * smoothedDelayOutputGain * delayResetGain
 
             // Restore Build 907's proven independent return limiters.
             // Each limiter responds only to its own effect; Delay peaks cannot duck Reverb.
