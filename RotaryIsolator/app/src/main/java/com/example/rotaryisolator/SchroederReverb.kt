@@ -231,7 +231,9 @@ internal class SchroederReverb(private val sampleRate: Int) {
     // LOW + MID + HIGH therefore reconstruct the original full-band signal.
     private val fxLowMidSplit = LinkwitzRileySplit(sampleRate, 250f)
     private val fxMidHighSplit = LinkwitzRileySplit(sampleRate, 2500f)
-    private val fxBandSmoothing = (1.0 - exp(-1.0 / (sampleRate * 0.035))).toFloat()
+    // Fast but click-safe V10-style band switching: ~6 ms time constant.
+    // At 48 kHz this reaches ~95% of the new selection in about 18 ms.
+    private val fxBandSmoothing = (1.0 - exp(-1.0 / (sampleRate * 0.006))).toFloat()
     private var smoothedFxLow = 1f
     private var smoothedFxMid = 1f
     private var smoothedFxHigh = 1f
