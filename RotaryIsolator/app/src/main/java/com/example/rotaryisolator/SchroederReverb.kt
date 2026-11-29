@@ -408,7 +408,7 @@ internal class SchroederReverb(private val sampleRate: Int) {
         val delayFeedbackToneHz = if (mode == 2) {
             // Keep the regeneration open; TONE's high-pass focus below does
             // the spectral selection, while this low-pass only rounds the tail.
-            4500f + tone * 9000f
+            8000f + tone * 5000f
         } else {
             delayToneHz
         }
@@ -753,6 +753,8 @@ internal class SchroederReverb(private val sampleRate: Int) {
                     dubSecondaryToneState = 0f
                     dubHighPassX = 0f
                     dubHighPassY = 0f
+                    dubSendHighPassX = 0f
+                    dubSendHighPassY = 0f
                     // Snap the signed trim at silence so no previous clock phase
                     // can survive RST/SKIP and reappear after the fade.
                     smoothedFxPhaseOffsetSamples = targetFxPhaseOffsetSamples
@@ -775,7 +777,7 @@ internal class SchroederReverb(private val sampleRate: Int) {
             // hidden inside regeneration. The blend stays conservative to keep
             // the main beat clear while giving Dub its own syncopated identity.
             val delayWet = if (mode == 2) {
-                delayToneState * 0.72f + dubSecondaryToneState * 0.28f
+                delayToneState * 0.65f + dubSecondaryToneState * 0.35f
             } else {
                 delayToneState
             }
