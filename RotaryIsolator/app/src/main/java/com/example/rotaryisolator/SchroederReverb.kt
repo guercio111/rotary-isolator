@@ -526,7 +526,7 @@ internal class SchroederReverb(private val sampleRate: Int) {
         } else {
             // Do not restart the fade for every small BPM/TIME update. Wait until
             // the target has been stable for 75 ms, then perform one clean handoff.
-            val targetJitterSamples = (targetDelaySamples * 0.002f).coerceAtLeast(1f)
+            val targetJitterSamples = (targetDelaySamples * 0.002f).coerceAtLeast(sampleRate * 0.0005f)
             if (abs(targetDelaySamples - delayTargetCandidateSamples) > targetJitterSamples) {
                 delayTargetCandidateSamples = targetDelaySamples
                 delayTargetStableSamples = 0
