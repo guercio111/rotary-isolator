@@ -401,9 +401,10 @@ internal class SchroederReverb(private val sampleRate: Int) {
             // SHORT: restrained regeneration with a more usable lower half of the dial.
             0 -> (0.20f * Math.pow(feedbackControl.toDouble(), 1.35).toFloat())
                 .coerceIn(0f, 0.20f)
-            // LONG: the longest repeat train; gradual response across the dial.
-            1 -> (0.86f * Math.pow(feedbackControl.toDouble(), 0.35).toFloat())
-                .coerceIn(0f, 0.86f)
+            // LONG: clean, sustained repeats with a controlled, nearly linear
+            // FEEDBACK sweep. Its higher ceiling gives it the longest repeat train.
+            1 -> (0.90f * Math.pow(feedbackControl.toDouble(), 1.05).toFloat())
+                .coerceIn(0f, 0.90f)
             // DUB: distinct, colored regeneration, below LONG's maximum.
             else -> (0.72f * Math.pow(feedbackControl.toDouble(), 0.52).toFloat())
                 .coerceIn(0f, 0.72f)
