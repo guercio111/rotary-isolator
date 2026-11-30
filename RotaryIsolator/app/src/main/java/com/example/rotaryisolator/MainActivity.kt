@@ -1943,7 +1943,14 @@ class MainActivity : Activity() {
             // Do not derive the step from the MASTER detector: AUTO/LOCK can
             // hold a slightly different effective FX BPM, amplified at the extremes.
             val fxPeriodMs = currentFxPeriodMs().coerceAtLeast(1f)
-            val stepMs = -fxPeriodMs * direction / 128f
+            // Extreme divisions need different jog increments: 1/16 needs
+            // a decisive coarse step; 16 beats needs a much finer step.
+            val nudgeScale = when (delayDivision) {
+                0 -> 4f
+                9 -> 0.125f
+                else -> 1f
+            }
+            val stepMs = -fxPeriodMs * direction / 128f * nudgeScale
             adjustCurrentFxPhaseOffsetMs(stepMs)
             refreshFxPhaseUi()
             // Keep the jog handle locked to the same measured phase used by
@@ -2215,7 +2222,15 @@ class MainActivity : Activity() {
                         // The thumb is spring-centred: centre-to-edge spans half an FX beat.
                         // Full travel therefore spans one complete selected FX period,
                         // matching the phase-marker mapping and the arrow adjustment range.
-                        val stepMs = -delta * fxPeriodMs / 400f
+                        // Preserve the full-range drag for ordinary divisions.
+                        // At 1/16 use a little more travel per pixel; at 16 beats
+                        // reduce travel per pixel so the marker can be placed precisely.
+                        val seekScale = when (delayDivision) {
+                            0 -> 2f
+                            9 -> 0.125f
+                            else -> 1f
+                        }
+                        val stepMs = -delta * fxPeriodMs / 400f * seekScale
                         adjustCurrentFxPhaseOffsetMs(stepMs)
                         refreshFxPhaseUi()
                         bar?.invalidate()
