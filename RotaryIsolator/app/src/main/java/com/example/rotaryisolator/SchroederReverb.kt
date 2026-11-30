@@ -405,9 +405,9 @@ internal class SchroederReverb(private val sampleRate: Int) {
             // FEEDBACK sweep. Its higher ceiling gives it the longest repeat train.
             1 -> (0.90f * Math.pow(feedbackControl.toDouble(), 1.05).toFloat())
                 .coerceIn(0f, 0.90f)
-            // DUB: distinct, colored regeneration, below LONG's maximum.
-            else -> (0.72f * Math.pow(feedbackControl.toDouble(), 0.52).toFloat())
-                .coerceIn(0f, 0.72f)
+            // DUB: controlled, darker repeats; deliberately shorter than LONG.
+            else -> (0.68f * Math.pow(feedbackControl.toDouble(), 0.72).toFloat())
+                .coerceIn(0f, 0.68f)
         }
         val tone = delayTonePercent.coerceIn(0, 100) / 100f
         // Shared nominal injection and output calibration across all voicings.
@@ -432,7 +432,8 @@ internal class SchroederReverb(private val sampleRate: Int) {
         val dubHighPassAlpha = exp((-2.0 * PI * dubHighPassHz / sampleRate).toFloat())
         // RMX-1000-style spectral focus: low TONE keeps nearly the whole
         // spectrum; higher TONE progressively removes lows from the echo send.
-        val dubFeedbackSoftHz = 3200f + tone * 1800f
+        // Darken each Dub regeneration more strongly than the first repeat.
+        val dubFeedbackSoftHz = 2400f + tone * 2400f
         val dubFeedbackSoftAlpha = (1f - exp((-2.0 * PI * dubFeedbackSoftHz / sampleRate).toFloat()))
             .coerceIn(0.001f, 1f)
         val dubSendHighPassHz = 90f + tone * tone * 560f
