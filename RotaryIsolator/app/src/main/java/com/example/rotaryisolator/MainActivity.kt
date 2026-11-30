@@ -26,6 +26,7 @@ import android.view.ViewGroup
 import android.widget.*
 import kotlin.math.*
 
+// Build 1431: restore measured FX phase marker; green master remains fixed at center.
 class MainActivity : Activity() {
     // MASTER is the detected musical phase. FX is drawn from measured
     // capture-to-playback latency plus the requested FX jog position.
