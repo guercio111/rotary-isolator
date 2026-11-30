@@ -390,14 +390,21 @@ internal class SchroederReverb(private val sampleRate: Int) {
             delayResetFadeInRemaining = 0
         }
         activeDelayMode = mode
+        // FEEDBACK is a true continuous regeneration control: zero means no
+        // recirculation, while each effect retains its own maximum character.
+        // The curves are calibrated to preserve the previous sound at the
+        // established 52% default, avoiding a sudden change at normal settings.
         val feedbackControl = delayFeedbackPercent.coerceIn(0, 90) / 90f
         val modeFeedback = when (mode) {
-            // SHORT: one clean repeat with restrained regeneration.
-            0 -> (0.015f + feedbackControl * 0.105f).coerceIn(0.015f, 0.12f)
-            // LONG: bright, evenly spaced repeat train.
-            1 -> (0.50f + feedbackControl * 0.32f).coerceIn(0.50f, 0.82f)
-            // DUB: stronger colored regeneration, always below unity.
-            else -> (0.34f + feedbackControl * 0.32f).coerceIn(0.34f, 0.66f)
+            // SHORT: restrained repeats; zero feedback now gives one repeat only.
+            0 -> (0.12f * Math.pow(feedbackControl.toDouble(), 0.851).toFloat())
+                .coerceIn(0f, 0.12f)
+            // LONG: longer repeat train, with a wider continuous usable range.
+            1 -> (0.82f * Math.pow(feedbackControl.toDouble(), 0.318).toFloat())
+                .coerceIn(0f, 0.82f)
+            // DUB: colored regeneration with a separate response curve.
+            else -> (0.66f * Math.pow(feedbackControl.toDouble(), 0.421).toFloat())
+                .coerceIn(0f, 0.66f)
         }
         val tone = delayTonePercent.coerceIn(0, 100) / 100f
         // Shared nominal injection and output calibration across all voicings.
