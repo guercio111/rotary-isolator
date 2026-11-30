@@ -82,7 +82,9 @@ public final class BeatEngine {
         // To compare every phase across a full beat, retain at least two
         // earlier repetitions in addition to the candidate's current cycle.
         int cycles = Math.min(4, (ringCount - periodFrames - 3) / periodFrames);
-        if (cycles < 2) return false;
+        // Require at least three repeated beat intervals before choosing a phase.
+        // Two cycles can be dominated by a fill or a syncopated accent.
+        if (cycles < 3) return false;
 
         int bestAge = -1;
         double bestScore = Double.NEGATIVE_INFINITY;
