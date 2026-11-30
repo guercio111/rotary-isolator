@@ -190,6 +190,10 @@ internal class FreeLayoutHost(
     private var selectionEndX = 0f
     private var selectionEndY = 0f
     private var selectingArea = false
+    private var draggingElementId: String? = null
+    private var dragLastX = 0f
+    private var dragLastY = 0f
+    private val movementRegions = HashMap<String, RectF>()
     private var toolbarCollapsed = false
     private var showGrid = false
     private var snapEnabled = true
@@ -349,6 +353,21 @@ internal class FreeLayoutHost(
                     } else (candidateView as? TextView)?.let { text -> textViewVisualBounds(text) }
                 val screen = IntArray(2)
                 candidateView.getLocationOnScreen(screen)
+                if (candidateView.contentDescription?.toString() == "DUB ECHO POPUP") {
+                    val masterArea = candidateView.parent as? View
+                    if (masterArea != null && masterArea.width > 0 && masterArea.height > 0) {
+                        val areaScreen = IntArray(2)
+                        masterArea.getLocationOnScreen(areaScreen)
+                        val hostW = width.coerceAtLeast(1).toFloat()
+                        val hostH = height.coerceAtLeast(1).toFloat()
+                        movementRegions["element_desc_dub_echo_popup"] = RectF(
+                            ((areaScreen[0] - hostLocation[0]) / hostW).coerceIn(0f, 1f),
+                            ((areaScreen[1] - hostLocation[1]) / hostH).coerceIn(0f, 1f),
+                            ((areaScreen[0] - hostLocation[0] + masterArea.width) / hostW).coerceIn(0f, 1f),
+                            ((areaScreen[1] - hostLocation[1] + masterArea.height) / hostH).coerceIn(0f, 1f)
+                        )
+                    }
+                }
                 // New IDs are based on the stable position in the source view tree,
                 // never on visible text that can change after FLAT/RETURN or a toggle.
                 // Keep the old text/description-derived ID as a one-time import alias.
@@ -494,14 +513,14 @@ internal class FreeLayoutHost(
             val top = (candidate.screenY - hostLocation[1]).toFloat() + (bounds?.top ?: 0f) * referenceScale
             val visualWidth = (bounds?.width() ?: candidate.width.toFloat()) * referenceScale
             val visualHeight = (bounds?.height() ?: candidate.height.toFloat()) * referenceScale
-            val placement = UiElementPlacement(
+            val placement = constrainToMovementRegion(elementId, UiElementPlacement(
                 elementId,
                 (left / width).coerceIn(0f, 0.99f),
                 (top / height).coerceIn(0f, 0.99f),
                 (visualWidth / width).coerceIn(0.01f, 1f),
                 (visualHeight / height).coerceIn(0.01f, 1f),
                 (candidate.geometry.elevation + candidate.geometry.translationZ).roundToInt()
-            ).normalized()
+            ).normalized())
             if (isBeatDivisionControl) {
                 val imported = placements[elementId]
                 val expectedWidth = (placement.width * width).coerceAtLeast(1f)
@@ -543,6 +562,7 @@ internal class FreeLayoutHost(
         isClickable = enabled
         isFocusable = enabled
         if (!enabled) {
+            draggingElementId = null
             selectedId = null
             selectedIds.clear()
             selectingArea = false
@@ -558,7 +578,7 @@ internal class FreeLayoutHost(
     fun addElement(elementId: String, view: View, defaultPlacement: UiElementPlacement) {
         require(elementId.isNotBlank()) { "A stable UI element ID is required" }
         require((0 until childCount).none { getChildAt(it).tag == elementId }) { "Duplicate UI element ID: $elementId" }
-        val placement = (placements[elementId] ?: defaultPlacement.copy(elementId = elementId)).normalized()
+        val placement = constrainToMovementRegion(elementId, (placements[elementId] ?: defaultPlacement.copy(elementId = elementId)).normalized())
         placements[elementId] = placement
         view.tag = elementId
         addView(view)
@@ -592,6 +612,50 @@ internal class FreeLayoutHost(
         requestLayout()
         invalidate()
         saveProfile()
+    }
+
+    private fun constrainToMovementRegion(elementId: String, placement: UiElementPlacement): UiElementPlacement {
+        val region = movementRegions[elementId] ?: return placement
+        val regionWidth = (region.right - region.left).coerceAtLeast(0.001f)
+        val regionHeight = (region.bottom - region.top).coerceAtLeast(0.001f)
+        val maxWidth = regionWidth * 0.88f
+        val maxHeight = regionHeight * 0.88f
+        val newWidth = placement.width.coerceAtMost(maxWidth)
+        val newHeight = placement.height.coerceAtMost(maxHeight)
+        val preferredX = if (placement.width > maxWidth) region.left + (regionWidth - newWidth) / 2f else placement.x
+        val preferredY = if (placement.height > maxHeight) region.top + (regionHeight - newHeight) / 2f else placement.y
+        return placement.copy(
+            x = preferredX.coerceIn(region.left, (region.right - newWidth).coerceAtLeast(region.left)),
+            y = preferredY.coerceIn(region.top, (region.bottom - newHeight).coerceAtLeast(region.top)),
+            width = newWidth,
+            height = newHeight
+        ).normalized()
+    }
+
+    fun beginElementDrag(elementId: String) {
+        if (!editMode || placements[elementId] == null) return
+        selectedId = elementId
+        selectedIds.clear()
+        selectedIds.add(elementId)
+        rememberUndo()
+        invalidate()
+    }
+
+    fun moveElementByPixels(elementId: String, deltaX: Float, deltaY: Float) {
+        if (!editMode) return
+        val old = placements[elementId] ?: return
+        val hostW = width.coerceAtLeast(1).toFloat()
+        val hostH = height.coerceAtLeast(1).toFloat()
+        placements[elementId] = constrainToMovementRegion(elementId, old.copy(
+            x = old.x + deltaX / hostW,
+            y = old.y + deltaY / hostH
+        ))
+        requestLayout()
+        invalidate()
+    }
+
+    fun finishElementDrag() {
+        if (editMode) saveProfile()
     }
 
     fun placementOf(elementId: String): UiElementPlacement? = placements[elementId]
@@ -748,6 +812,12 @@ internal class FreeLayoutHost(
                     }
                     .minByOrNull { child -> child.width.toLong() * child.height.toLong() }
                 val pickedId = picked?.tag as? String
+                if (pickedId == "element_desc_dub_echo_popup") {
+                    rememberUndo()
+                    draggingElementId = pickedId
+                    dragLastX = event.x
+                    dragLastY = event.y
+                }
                 if (manualMultiSelectionMode) {
                     if (pickedId != null) {
                         if (!selectedIds.add(pickedId)) selectedIds.remove(pickedId)
@@ -761,6 +831,23 @@ internal class FreeLayoutHost(
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
+                val draggingId = draggingElementId
+                if (draggingId != null) {
+                    val old = placements[draggingId]
+                    if (old != null) {
+                        val hostW = width.coerceAtLeast(1).toFloat()
+                        val hostH = height.coerceAtLeast(1).toFloat()
+                        placements[draggingId] = constrainToMovementRegion(draggingId, old.copy(
+                            x = old.x + (event.x - dragLastX) / hostW,
+                            y = old.y + (event.y - dragLastY) / hostH
+                        ))
+                        dragLastX = event.x
+                        dragLastY = event.y
+                        requestLayout()
+                        invalidate()
+                    }
+                    return true
+                }
                 if (selectingArea) {
                     selectionEndX = event.x
                     selectionEndY = event.y
@@ -769,6 +856,12 @@ internal class FreeLayoutHost(
                 return true
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                if (draggingElementId != null) {
+                    draggingElementId = null
+                    saveProfile()
+                    invalidate()
+                    return true
+                }
                 if (selectingArea) {
                     selectionEndX = event.x
                     selectionEndY = event.y
