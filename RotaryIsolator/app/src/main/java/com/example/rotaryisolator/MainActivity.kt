@@ -2309,61 +2309,69 @@ class MainActivity : Activity() {
             })
         }
         paintModeButtons()
-        delayControls.addView(modeRow, LinearLayout.LayoutParams(-1, 0, 1.1f).apply { topMargin = dp(3); bottomMargin = dp(3) })
 
-        // Experimental PARALLEL / INSERT selector.
-        // This first test is deliberately UI-only: DSP routing remains unchanged
-        // in both positions, with PARALLEL as the default.
+        // Experimental PARALLEL / INSERT selector is placed inside the DUB ECHO
+        // cell, in the free space above that button. It shares the existing mode
+        // row height, so the ten beat-division keys below keep their original layout.
         var selectedRoutingMode = 0
         val routingRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
         }
         val routingButtons = ArrayList<TextView>()
-        val routingStatus = TextView(this).apply {
-            textSize = 8f
-            gravity = Gravity.CENTER
-            setTextColor(Color.LTGRAY)
-            setPadding(0, dp(1), 0, dp(1))
-        }
         fun paintRoutingButtons() {
             routingButtons.forEachIndexed { index, button ->
                 val selected = selectedRoutingMode == index
                 button.background = android.graphics.drawable.GradientDrawable().apply {
-                    cornerRadius = dp(4).toFloat()
+                    cornerRadius = dp(3).toFloat()
                     setColor(if (selected) colorDelay else Color.rgb(55,62,72))
                     setStroke(dp(1), colorDelay)
                 }
                 button.setTextColor(if (selected) Color.BLACK else Color.WHITE)
             }
-            routingStatus.text = if (selectedRoutingMode == 0) {
-                "PARALLEL ATTIVO"
-            } else {
-                "INSERT SELEZIONATO · SOLO UI, AUDIO INVARIATO"
-            }
         }
         arrayOf("PARALLEL", "INSERT").forEachIndexed { index, caption ->
             val button = TextView(this).apply {
                 text = caption
-                textSize = 9f
+                textSize = 7.5f
                 setTypeface(typeface, Typeface.BOLD)
                 gravity = Gravity.CENTER
-                setPadding(dp(4), 0, dp(4), 0)
+                setPadding(dp(1), 0, dp(1), 0)
                 setOnClickListener {
                     selectedRoutingMode = index
                     paintRoutingButtons()
+                    if (index == 1) {
+                        android.widget.Toast.makeText(
+                            this@MainActivity,
+                            "INSERT: solo selezione grafica, audio invariato",
+                            android.widget.Toast.LENGTH_SHORT
+                        ).show()
+                    }
                 }
             }
             routingButtons.add(button)
             routingRow.addView(button, LinearLayout.LayoutParams(0, -1, 1f).apply {
-                if (index > 0) leftMargin = dp(4)
+                if (index > 0) leftMargin = dp(2)
             })
         }
         paintRoutingButtons()
-        delayControls.addView(routingRow, LinearLayout.LayoutParams(-1, dp(23)).apply {
+
+        // Reuse the original DUB ECHO button, stacking the selector directly above it.
+        val dubEchoButton = modeViews[2]
+        modeRow.removeView(dubEchoButton)
+        val dubEchoColumn = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+        }
+        dubEchoColumn.addView(routingRow, LinearLayout.LayoutParams(-1, dp(15)))
+        dubEchoColumn.addView(dubEchoButton, LinearLayout.LayoutParams(-1, 0, 1f).apply {
             topMargin = dp(2)
         })
-        delayControls.addView(routingStatus, LinearLayout.LayoutParams(-1, dp(13)))
+        modeRow.addView(dubEchoColumn, LinearLayout.LayoutParams(0, -1, 1f).apply {
+            leftMargin = dp(3)
+        })
+
+        delayControls.addView(modeRow, LinearLayout.LayoutParams(-1, 0, 1.1f).apply { topMargin = dp(3); bottomMargin = dp(3) })
 
         val divisions = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
