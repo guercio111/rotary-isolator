@@ -563,8 +563,6 @@ internal class FreeLayoutHost(
     /** Toggle a named live control without losing its saved Designer geometry. */
     fun setElementVisibility(elementId: String, visible: Boolean) {
         val current = placements[elementId] ?: return
-        if (current.visible == visible) return
-        placements[elementId] = current.copy(visible = visible).normalized()
         for (index in 0 until childCount) {
             val child = getChildAt(index)
             if (child.tag == elementId) {
@@ -572,6 +570,12 @@ internal class FreeLayoutHost(
                 break
             }
         }
+        if (current.visible == visible) {
+            requestLayout()
+            invalidate()
+            return
+        }
+        placements[elementId] = current.copy(visible = visible).normalized()
         requestLayout()
         invalidate()
         saveProfile()
