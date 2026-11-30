@@ -1344,13 +1344,14 @@ internal class FreeLayoutHost(
         val hostHeight = bottom - top
         for (index in 0 until childCount) {
             val child = getChildAt(index)
-            val placement = placements[child.tag as? String] ?: continue
+            val elementId = child.tag as? String ?: continue
+            val placement = placements[elementId] ?: continue
             val childWidth = child.measuredWidth
             val childHeight = child.measuredHeight
             val x = (placement.x * hostWidth).roundToInt().coerceIn(0, (hostWidth - childWidth).coerceAtLeast(0))
             val y = (placement.y * hostHeight).roundToInt().coerceIn(0, (hostHeight - childHeight).coerceAtLeast(0))
             child.layout(x, y, x + childWidth, y + childHeight)
-            val designerPreview = editMode && id == "element_desc_dub_echo_popup"
+            val designerPreview = editMode && elementId == "element_desc_dub_echo_popup"
             child.visibility = if (placement.visible || designerPreview) View.VISIBLE else View.GONE
             child.translationZ = placement.zOrder.toFloat()
         }
