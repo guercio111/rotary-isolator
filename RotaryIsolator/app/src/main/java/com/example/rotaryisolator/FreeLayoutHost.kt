@@ -205,6 +205,8 @@ internal class FreeLayoutHost(
     private var selectionEndY = 0f
     private var selectingArea = false
     private var draggingElementId: String? = null
+    // Let the popup title receive its own touch stream so its drag handler is reachable.
+    private var popupTitleTouchActive = false
     private var dragLastX = 0f
     private var dragLastY = 0f
     private val movementRegions = HashMap<String, RectF>()
@@ -676,7 +678,9 @@ internal class FreeLayoutHost(
 
     fun updatePlacement(placement: UiElementPlacement) {
         if (placement.elementId.isBlank()) return
-        placements[placement.elementId] = placement.normalized()
+        placements[placement.elementId] = constrainToMovementRegion(
+            placement.elementId, placement.normalized()
+        )
         requestLayout()
         invalidate()
     }
@@ -746,6 +750,12 @@ internal class FreeLayoutHost(
             retained.forEach { (id, placement) -> migrated.putIfAbsent(id, placement) }
             placements.clear()
             placements.putAll(migrated)
+            // Imported Designer projects may contain an older popup rectangle
+            // spanning the full effects area. Re-clamp it after import as well as
+            // during initial adoption, so it can never cover BEAT division keys.
+            placements["element_desc_dub_echo_popup"]?.let { popup ->
+                placements[popup.elementId] = constrainToMovementRegion(popup.elementId, popup)
+            }
         }
         // Keep imported geometry byte-for-byte (after normal validation).
         // In particular, do not shrink TextView placements to their current
@@ -792,7 +802,34 @@ internal class FreeLayoutHost(
 
     private fun isSelectableElement(id: String): Boolean = !id.startsWith("__visual_decoration__")
 
-    override fun onInterceptTouchEvent(event: MotionEvent): Boolean = editMode
+    override fun onInterceptTouchEvent(event: MotionEvent): Boolean {
+        if (!editMode) {
+            popupTitleTouchActive = false
+            return false
+        }
+        // The editor normally intercepts all touches to select controls. The Dub
+        // popup title is the one exception: it must receive DOWN/MOVE/UP itself
+        // or the title's drag listener can never run.
+        if (popupTitleTouchActive) {
+            if (event.actionMasked == MotionEvent.ACTION_UP ||
+                event.actionMasked == MotionEvent.ACTION_CANCEL) {
+                popupTitleTouchActive = false
+            }
+            return false
+        }
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            val popup = findElement("element_desc_dub_echo_popup")
+            val titleBand = 30f * resources.displayMetrics.density
+            val inPopupTitle = popup != null &&
+                event.x >= popup.left && event.x <= popup.right &&
+                event.y >= popup.top && event.y <= minOf(popup.bottom.toFloat(), popup.top + titleBand)
+            if (inPopupTitle) {
+                popupTitleTouchActive = true
+                return false
+            }
+        }
+        return true
+    }
 
     /** Tap selects only. Position changes are performed through the precision controls. */
     override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -1372,6 +1409,24 @@ internal class FreeLayoutHost(
     private fun resizeSelectedByFactor(requestedFactor: Float) {
         val targets = selectedPlacements()
         if (targets.isEmpty()) { requireSelection(); return }
+        if (targets.size == 1 && targets.single().elementId == "element_desc_dub_echo_popup") {
+            val old = targets.single()
+            val factor = requestedFactor.coerceIn(0.25f, 1.5f)
+            val newWidth = (old.width * factor).coerceAtLeast(0.02f)
+            val newHeight = (old.height * factor).coerceAtLeast(0.02f)
+            val centered = old.copy(
+                x = old.x - (newWidth - old.width) * 0.5f,
+                y = old.y - (newHeight - old.height) * 0.5f,
+                width = newWidth,
+                height = newHeight
+            )
+            rememberUndo()
+            placements[old.elementId] = constrainToMovementRegion(old.elementId, centered)
+            requestLayout()
+            invalidate()
+            saveProfile()
+            return
+        }
         val hostW = width.coerceAtLeast(1).toFloat()
         val hostH = height.coerceAtLeast(1).toFloat()
         val pixelRects = targets.map { item ->
