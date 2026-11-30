@@ -2447,6 +2447,14 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
         }
+        // The legacy three FX buttons are only for SHORT/LONG. Dub uses its own popup isolators.
+        refreshDubPopup = {
+            val dubSelected = delayMode == 2
+            frequencyRow.visibility = if (dubSelected) View.GONE else View.VISIBLE
+            delayFeedbackDial.visibility = if (dubSelected) View.GONE else View.VISIBLE
+            delayToneDial.visibility = if (dubSelected) View.GONE else View.VISIBLE
+        }
+        refreshDubPopup?.invoke()
         fun addFrequencyButton(caption: String, isSelected: () -> Boolean, toggle: () -> Unit) {
             val button = TextView(this).apply {
                 text = caption
