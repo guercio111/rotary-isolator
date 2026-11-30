@@ -250,6 +250,11 @@ internal class SchroederReverb(private val sampleRate: Int) {
     private var smoothedFxLow = 1f
     private var smoothedFxMid = 1f
     private var smoothedFxHigh = 1f
+    // Dub Echo's dedicated input isolator starts closed on all three bands.
+    private var smoothedDubLow = 0f
+    private var smoothedDubMid = 0f
+    private var smoothedDubHigh = 0f
+    private var smoothedDubBalance = 1f
 
     // Independent crossover instances for the Reverb spectral selectors.
     private val reverbLowMidSplit = LinkwitzRileySplit(sampleRate, 250f)
@@ -308,6 +313,10 @@ internal class SchroederReverb(private val sampleRate: Int) {
         smoothedFxLow = 1f
         smoothedFxMid = 1f
         smoothedFxHigh = 1f
+        smoothedDubLow = 0f
+        smoothedDubMid = 0f
+        smoothedDubHigh = 0f
+        smoothedDubBalance = 1f
         reverbLowMidSplit.clear()
         reverbMidHighSplit.clear()
         smoothedReverbLow = 1f
@@ -367,7 +376,11 @@ internal class SchroederReverb(private val sampleRate: Int) {
         reverbColorPercent: Int = 50,
         delaySyncOffsetMs: Float = 0f,
         fxPhaseOffsetMs: Float = 0f,
-        reverbBeatPercent: Int = 50
+        reverbBeatPercent: Int = 50,
+        dubLowPercent: Int = 0,
+        dubMidPercent: Int = 0,
+        dubHighPercent: Int = 0,
+        dubBalancePercent: Int = 100
     ) {
         if (delayResetRequested) {
             delayResetRequested = false
@@ -595,13 +608,23 @@ internal class SchroederReverb(private val sampleRate: Int) {
             // When all three are selected, bypass crossover reconstruction for true full-band unity.
             val allBandsSelected = fxLowEnabled && fxMidEnabled && fxHighEnabled
             val useMidBand = fxMidEnabled
+            smoothedDubLow += (dubLowPercent.coerceIn(0,100) / 100f - smoothedDubLow) * fxBandSmoothing
+            smoothedDubMid += (dubMidPercent.coerceIn(0,100) / 100f - smoothedDubMid) * fxBandSmoothing
+            smoothedDubHigh += (dubHighPercent.coerceIn(0,100) / 100f - smoothedDubHigh) * fxBandSmoothing
+            smoothedDubBalance += (dubBalancePercent.coerceIn(0,100) / 100f - smoothedDubBalance) * delayParameterSmoothing
             val lowTarget = if (fxLowEnabled) 1f else 0f
             val midTarget = if (useMidBand) 1f else 0f
             val highTarget = if (fxHighEnabled) 1f else 0f
             smoothedFxLow += (lowTarget - smoothedFxLow) * fxBandSmoothing
             smoothedFxMid += (midTarget - smoothedFxMid) * fxBandSmoothing
             smoothedFxHigh += (highTarget - smoothedFxHigh) * fxBandSmoothing
-            val x = if (allBandsSelected) {
+            val x = if (mode == 2) {
+                // Dub Echo has its own continuous three-band input isolator.
+                // All controls start at zero; these gains never touch the dry mix.
+                lowBand * smoothedDubLow +
+                    midBand * smoothedDubMid +
+                    highBand * smoothedDubHigh
+            } else if (allBandsSelected) {
                 source
             } else {
                 lowBand * smoothedFxLow +
@@ -729,7 +752,7 @@ internal class SchroederReverb(private val sampleRate: Int) {
                         (dubSendHighPassY + x - dubSendHighPassX)
                     dubSendHighPassX = x
                     dubSendHighPassY = highPassed
-                    highPassed
+                    highPassed * smoothedDelayMix
                 } else {
                     x
                 }
@@ -794,7 +817,8 @@ internal class SchroederReverb(private val sampleRate: Int) {
             // All three voicings use the same beat-locked output tap and
             // nominal return calibration. Dub's filtered regeneration supplies
             // its character without summed offset taps or output gain boosts.
-            val delayReturn = delayToneState * smoothedDelayMix * 1.28f *
+            val delayReturnLevel = if (mode == 2) smoothedDubBalance else smoothedDelayMix
+            val delayReturn = delayToneState * delayReturnLevel * 1.28f *
                 smoothedDelayOutputGain * delayResetGain
 
             // Restore Build 907's proven independent return limiters.

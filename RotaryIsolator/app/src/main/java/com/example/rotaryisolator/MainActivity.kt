@@ -130,6 +130,11 @@ class MainActivity : Activity() {
     @Volatile private var fxLowEnabled = false
     @Volatile private var fxMidEnabled = false
     @Volatile private var fxHighEnabled = false
+    // Dub Echo has its own independent three-band input isolator, all bands closed at startup.
+    @Volatile private var dubLowPercent = 0
+    @Volatile private var dubMidPercent = 0
+    @Volatile private var dubHighPercent = 0
+    @Volatile private var dubBalancePercent = 100
     @Volatile private var reverbLowEnabled = true
     @Volatile private var reverbMidEnabled = true
     @Volatile private var reverbHighEnabled = true
@@ -421,6 +426,10 @@ class MainActivity : Activity() {
             0
         }
         delayTonePercent = prefs.getInt("beat_fx_delay_tone", 50).coerceIn(0,100)
+        dubLowPercent = prefs.getInt("dub_echo_low", 0).coerceIn(0,100)
+        dubMidPercent = prefs.getInt("dub_echo_mid", 0).coerceIn(0,100)
+        dubHighPercent = prefs.getInt("dub_echo_high", 0).coerceIn(0,100)
+        dubBalancePercent = prefs.getInt("dub_echo_balance", 100).coerceIn(0,100)
         // Keep the previous independent band preferences. On the first launch
         // after this update, establish FX LOW as OFF by default; later manual
         // user choices remain persistent.
@@ -859,7 +868,7 @@ class MainActivity : Activity() {
             .putInt("color_eq",colorEq).putInt("color_iso",colorIso).putInt("color_filters",colorFilters).putInt("color_master",colorMaster).putInt("color_reverb",colorReverb).putInt("color_delay",colorDelay).putInt("color_buttons",colorButtons).putInt("color_background",colorBackground).putInt("color_titles",colorTitles).putInt("color_options",colorOptions)
             .putBoolean("eq_on",eqOn).putBoolean("iso_on",isoOn).putBoolean("filters_on",filtersOn).putFloat("gain",gain).putFloat("ui_scale",uiScale)
             .putBoolean("default_settings_on_start",defaultSettingsOnStart)
-            .putBoolean("reverb_on",reverbOn).putInt("reverb_fade_ms",reverbFadeMs).putInt("reverb_mix",reverbMix).putInt("reverb_size_t2",reverbSize).putInt("reverb_beat_percent",reverbBeatPercent).putInt("reverb_feedback",reverbFeedbackPercent).putInt("reverb_color",reverbColorPercent).putInt("reverb_hp_hz",reverbHpHz).putInt("reverb_lp_hz",reverbLpHz).putInt("reverb_delay_mix",delayMix).putInt("beat_fx_delay_feedback",delayFeedbackPercent).putInt("beat_fx_delay_tone",delayTonePercent).putBoolean("beat_fx_low_enabled",fxLowEnabled).putBoolean("beat_fx_mid_enabled",fxMidEnabled).putBoolean("beat_fx_high_enabled",fxHighEnabled).putBoolean("reverb_low_enabled",reverbLowEnabled).putBoolean("reverb_mid_enabled",reverbMidEnabled).putBoolean("reverb_high_enabled",reverbHighEnabled).putFloat("reverb_delay_bpm",delayBpm).putFloat("reverb_delay_tap_bpm",delayTapBpm).putFloat("reverb_delay_bpm_correction",delayBpmCorrection).putBoolean("auto_bpm_enabled",autoBpmEnabled).putBoolean("dub_delay_on",delayOn).putInt("dub_delay_fade_ms",delayFadeMs).putInt("dub_delay_division",delayDivision).putInt("dub_delay_mode",delayMode).putInt("beat_fx_selected",selectedBeatFx).putBoolean("dub_delay_manual_mode",delayManualMode).putFloat("dub_delay_manual_time_percent",delayManualTimePercent)
+            .putBoolean("reverb_on",reverbOn).putInt("reverb_fade_ms",reverbFadeMs).putInt("reverb_mix",reverbMix).putInt("reverb_size_t2",reverbSize).putInt("reverb_beat_percent",reverbBeatPercent).putInt("reverb_feedback",reverbFeedbackPercent).putInt("reverb_color",reverbColorPercent).putInt("reverb_hp_hz",reverbHpHz).putInt("reverb_lp_hz",reverbLpHz).putInt("reverb_delay_mix",delayMix).putInt("beat_fx_delay_feedback",delayFeedbackPercent).putInt("beat_fx_delay_tone",delayTonePercent).putInt("dub_echo_low",dubLowPercent).putInt("dub_echo_mid",dubMidPercent).putInt("dub_echo_high",dubHighPercent).putInt("dub_echo_balance",dubBalancePercent).putBoolean("beat_fx_low_enabled",fxLowEnabled).putBoolean("beat_fx_mid_enabled",fxMidEnabled).putBoolean("beat_fx_high_enabled",fxHighEnabled).putBoolean("reverb_low_enabled",reverbLowEnabled).putBoolean("reverb_mid_enabled",reverbMidEnabled).putBoolean("reverb_high_enabled",reverbHighEnabled).putFloat("reverb_delay_bpm",delayBpm).putFloat("reverb_delay_tap_bpm",delayTapBpm).putFloat("reverb_delay_bpm_correction",delayBpmCorrection).putBoolean("auto_bpm_enabled",autoBpmEnabled).putBoolean("dub_delay_on",delayOn).putInt("dub_delay_fade_ms",delayFadeMs).putInt("dub_delay_division",delayDivision).putInt("dub_delay_mode",delayMode).putInt("beat_fx_selected",selectedBeatFx).putBoolean("dub_delay_manual_mode",delayManualMode).putFloat("dub_delay_manual_time_percent",delayManualTimePercent)
             .apply {
                 for(i in 0..2){putFloat("eq_$i",eq[i]);putFloat("iso_$i",iso[i])}
                 putFloat("eq_3",eq[3]).putBoolean("eq_double_mid",eqDoubleMid)
@@ -2277,6 +2286,7 @@ class MainActivity : Activity() {
         }
         val modeLabels = arrayOf("SHORT DELAY", "LONG DELAY", "DUB ECHO")
         val modeViews = ArrayList<TextView>()
+        var refreshDubPopup: (() -> Unit)? = null
         fun paintModeButtons() {
             modeViews.forEachIndexed { index, button ->
                 val selected = selectedBeatFx == index
@@ -2287,6 +2297,7 @@ class MainActivity : Activity() {
                 }
                 button.setTextColor(if (selected) Color.BLACK else Color.WHITE)
             }
+            refreshDubPopup?.invoke()
         }
         modeLabels.forEachIndexed { index, caption ->
             val button = TextView(this).apply {
@@ -2487,6 +2498,42 @@ class MainActivity : Activity() {
             { "${delayTonePercent}%" }, onEnd = { save() }, titleInside = false, spaciousText = true,
             wheelMultiplier = { if (mouseWheelAdjustOn) mouseWheelSensitivity else 1f }
         )
+        val dubLowDial = RotaryControl(
+            this, "LOW", dubLowPercent.toFloat(), 0f, 100f, colorDelay,
+            { value -> dubLowPercent = value.roundToInt().coerceIn(0,100); scheduleUpdate() },
+            { "$dubLowPercent%" }, onEnd = { save() }, titleInside = false, spaciousText = true,
+            wheelMultiplier = { if (mouseWheelAdjustOn) mouseWheelSensitivity else 1f }
+        )
+        val dubMidDial = RotaryControl(
+            this, "MID", dubMidPercent.toFloat(), 0f, 100f, colorDelay,
+            { value -> dubMidPercent = value.roundToInt().coerceIn(0,100); scheduleUpdate() },
+            { "$dubMidPercent%" }, onEnd = { save() }, titleInside = false, spaciousText = true,
+            wheelMultiplier = { if (mouseWheelAdjustOn) mouseWheelSensitivity else 1f }
+        )
+        val dubHighDial = RotaryControl(
+            this, "HIGH", dubHighPercent.toFloat(), 0f, 100f, colorDelay,
+            { value -> dubHighPercent = value.roundToInt().coerceIn(0,100); scheduleUpdate() },
+            { "$dubHighPercent%" }, onEnd = { save() }, titleInside = false, spaciousText = true,
+            wheelMultiplier = { if (mouseWheelAdjustOn) mouseWheelSensitivity else 1f }
+        )
+        val dubFeedbackDial = RotaryControl(
+            this, "FEEDBACK", delayFeedbackPercent.toFloat(), 0f, 90f, colorDelay,
+            { value -> delayFeedbackPercent = value.roundToInt().coerceIn(0,90); scheduleUpdate() },
+            { "${delayFeedbackPercent}%" }, onEnd = { save() }, titleInside = false, spaciousText = true,
+            wheelMultiplier = { if (mouseWheelAdjustOn) mouseWheelSensitivity else 1f }
+        )
+        val dubBalanceDial = RotaryControl(
+            this, "BALANCE", dubBalancePercent.toFloat(), 0f, 100f, colorDelay,
+            { value -> dubBalancePercent = value.roundToInt().coerceIn(0,100); scheduleUpdate() },
+            { "$dubBalancePercent%" }, onEnd = { save() }, titleInside = false, spaciousText = true,
+            wheelMultiplier = { if (mouseWheelAdjustOn) mouseWheelSensitivity else 1f }
+        )
+        val dubFilterDial = RotaryControl(
+            this, "FILTER", delayTonePercent.toFloat(), 0f, 100f, colorDelay,
+            { value -> delayTonePercent = value.roundToInt().coerceIn(0,100); scheduleUpdate() },
+            { "${delayTonePercent}%" }, onEnd = { save() }, titleInside = false, spaciousText = true,
+            wheelMultiplier = { if (mouseWheelAdjustOn) mouseWheelSensitivity else 1f }
+        )
         val delayRow = LinearLayout(this).apply {
             orientation = if (!phonePortrait && wideLayout) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
@@ -2609,7 +2656,40 @@ class MainActivity : Activity() {
                 leftMargin = dp(8)
                 rightMargin = dp(8)
             })
-            effectsBody.addView(masterColumn,LinearLayout.LayoutParams(0,-1,0.20f))
+            val dubPopup = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                setPadding(dp(3), dp(3), dp(3), dp(3))
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    cornerRadius = dp(5).toFloat()
+                    setColor(Color.rgb(28, 33, 41))
+                    setStroke(dp(1), colorDelay)
+                }
+                visibility = View.GONE
+            }
+            dubPopup.addView(sectionLabel("DUB ECHO", 11f, titleTint(colorDelay)), LinearLayout.LayoutParams(-1, dp(18)))
+            fun dubDialRow(vararg dials: View): LinearLayout = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER
+                dials.forEach { dial -> addView(dial, LinearLayout.LayoutParams(0, -1, 1f)) }
+            }
+            dubPopup.addView(dubDialRow(dubLowDial, dubMidDial, dubHighDial), LinearLayout.LayoutParams(-1, 0, 1f))
+            dubPopup.addView(dubDialRow(dubFeedbackDial, dubBalanceDial, dubFilterDial), LinearLayout.LayoutParams(-1, 0, 1f))
+            val masterOverlay = FrameLayout(this).apply {
+                clipChildren = false
+                clipToPadding = false
+                addView(masterColumn, FrameLayout.LayoutParams(-1, -1))
+                addView(dubPopup, FrameLayout.LayoutParams(-1, -1))
+            }
+            refreshDubPopup = {
+                val dubSelected = delayMode == 2
+                masterColumn.visibility = if (dubSelected) View.INVISIBLE else View.VISIBLE
+                dubPopup.visibility = if (dubSelected) View.VISIBLE else View.GONE
+                delayFeedbackDial.visibility = if (dubSelected) View.GONE else View.VISIBLE
+                delayToneDial.visibility = if (dubSelected) View.GONE else View.VISIBLE
+            }
+            refreshDubPopup?.invoke()
+            effectsBody.addView(masterOverlay,LinearLayout.LayoutParams(0,-1,0.20f))
         } else {
             delayColumn.addView(delayHeader, LinearLayout.LayoutParams(-1, dp(24)))
             delayColumn.addView(delayRow, LinearLayout.LayoutParams(-1, 0, 0.36f))
@@ -3001,7 +3081,8 @@ class MainActivity : Activity() {
                                 fxLowEnabled, fxMidEnabled, fxHighEnabled,
                                 reverbLowEnabled, reverbMidEnabled, reverbHighEnabled,
                                 reverbFeedbackPercent, 50, reverbColorPercent,
-                                delaySyncOffsetMs, currentFxPhaseOffsetMs(), reverbBeatPercent
+                                delaySyncOffsetMs, currentFxPhaseOffsetMs(), reverbBeatPercent,
+                                dubLowPercent, dubMidPercent, dubHighPercent, dubBalancePercent
                             )
                             fxAppliedPhaseDelayMs = processor.getFxPhaseDelayMs()
                             var written = 0
