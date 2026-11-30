@@ -1043,6 +1043,9 @@ class MainActivity : Activity() {
                 freeHost.post {
                     if (::container.isInitialized && root.parent === container && freeHost.parent === container) {
                         freeHost.adoptLaidOutTree(root, root.scaleX.coerceAtLeast(0.01f))
+                        // The popup is a single Designer element. Keep it hidden in normal use,
+                        // but expose it as a preview whenever layout editing is active.
+                        freeHost.setElementVisibility("element_desc_dub_echo_popup", false)
                         // Apply the same stable-ID migration used by manual JSON import,
                         // but only after every live control (including all Beat keyboard
                         // keys) has been adopted into the host. This makes first-launch
@@ -2606,7 +2609,9 @@ class MainActivity : Activity() {
         }
         // Shared popup view: in landscape it overlays the right-hand MASTER strip;
         // in portrait it overlays the dedicated MASTER section in the middle row.
-        val dubPopup = LinearLayout(this).apply {
+        val dubPopup = DubPopupLayout(this).apply {
+            contentDescription = "DUB ECHO POPUP"
+            alpha = 0f // Included in Designer adoption without flashing over MASTER at startup.
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
             setPadding(dp(3), dp(3), dp(3), dp(3))
@@ -2615,7 +2620,7 @@ class MainActivity : Activity() {
                 setColor(Color.rgb(28, 33, 41))
                 setStroke(dp(1), colorDelay)
             }
-            visibility = View.GONE
+            visibility = View.VISIBLE
         }
         val dubPopupTitle = sectionLabel("DUB ECHO  •  TOCCA PER CHIUDERE", 11f, titleTint(colorDelay)).apply {
             isClickable = true
@@ -2716,7 +2721,7 @@ class MainActivity : Activity() {
                 val dubSelected = delayMode == 2
                 val popupVisible = dubSelected && dubPopupManuallyOpen
                 masterColumn.visibility = if (popupVisible) View.INVISIBLE else View.VISIBLE
-                dubPopup.visibility = if (popupVisible) View.VISIBLE else View.GONE
+                freeLayoutHost?.setElementVisibility("element_desc_dub_echo_popup", popupVisible)
                 frequencyRow.visibility = if (dubSelected) View.GONE else View.VISIBLE
                 // FEEDBACK and TONE remain available in the main DELAY panel in every mode.
                 delayFeedbackDial.visibility = View.VISIBLE
@@ -2765,7 +2770,7 @@ class MainActivity : Activity() {
                     val dubSelected = delayMode == 2
                     val popupVisible = dubSelected && dubPopupManuallyOpen
                     originalMasterContent.visibility = if (popupVisible) View.INVISIBLE else View.VISIBLE
-                    dubPopup.visibility = if (popupVisible) View.VISIBLE else View.GONE
+                    freeLayoutHost?.setElementVisibility("element_desc_dub_echo_popup", popupVisible)
                     frequencyRow.visibility = if (dubSelected) View.GONE else View.VISIBLE
                     // FEEDBACK and TONE remain available in the main DELAY panel in every mode.
                     delayFeedbackDial.visibility = View.VISIBLE
@@ -3651,6 +3656,11 @@ class MainActivity : Activity() {
         try{dspHandler.removeCallbacksAndMessages(null);dspThread.quitSafely();dpEffect?.enabled=false;dpEffect?.release()}catch(_:Throwable){}
         super.onDestroy()
     }
+}
+
+private class DubPopupLayout(context: android.content.Context) : LinearLayout(context), FreeLayoutVisualBoundsProvider {
+    override fun freeLayoutVisualBounds(): android.graphics.RectF =
+        android.graphics.RectF(0f, 0f, width.coerceAtLeast(1).toFloat(), height.coerceAtLeast(1).toFloat())
 }
 
 private class RotaryControl(
