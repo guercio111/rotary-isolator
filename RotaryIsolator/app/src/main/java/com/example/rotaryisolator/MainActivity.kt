@@ -126,6 +126,8 @@ class MainActivity : Activity() {
     private fun manualDelayDivisionLabel(): String =
         String.format(java.util.Locale.US, "%.0f ms", if (delayManualMode) manualDelayTimeMs() else currentFxPeriodMs())
     @Volatile private var delayMode = 2 // 0 SHORT DELAY, 1 LONG DELAY, 2 DUB ECHO
+    // Persist the popup state across UI rebuilds and orientation changes.
+    @Volatile private var dubPopupManuallyOpen = false
     @Volatile private var selectedBeatFx = 2 // 0 SHORT, 1 LONG, 2 DUB ECHO, 3 REVERB
     @Volatile private var delayMix = 0
     @Volatile private var delayFeedbackPercent = 0
@@ -2290,7 +2292,6 @@ class MainActivity : Activity() {
         val modeLabels = arrayOf("SHORT DELAY", "LONG DELAY", "DUB ECHO")
         val modeViews = ArrayList<TextView>()
         var refreshDubPopup: (() -> Unit)? = null
-        var dubPopupManuallyOpen = false
         fun paintModeButtons() {
             modeViews.forEachIndexed { index, button ->
                 val selected = selectedBeatFx == index
@@ -2317,7 +2318,9 @@ class MainActivity : Activity() {
                     val wasDubSelected = delayMode == 2
                     selectedBeatFx = index
                     delayMode = index
-                    dubPopupManuallyOpen = if (index == 2) (!wasDubSelected || !dubPopupManuallyOpen) else false
+                    dubPopupManuallyOpen = if (index == 2) {
+                        if (wasDubSelected) !dubPopupManuallyOpen else true
+                    } else false
                     if (delayManualMode) {
                         delayManualTimePercent = timePercentForManualDelayMs(previousManualTimeMs, index)
                         delayTimeDial?.setValueExternally(delayManualTimePercent)
@@ -2686,10 +2689,8 @@ class MainActivity : Activity() {
             // both would disturb its layout width or touch-target geometry.
             effectsBody.addView(delaySection,LinearLayout.LayoutParams(0,-1,0.25f))
             delayControls.gravity = Gravity.CENTER
-            delayControls.setPadding(0, dp(36), 0, 0)
-            // Give BEAT FX the previously unused visual gap before MASTER.
-            // The MASTER dials remain height-limited, preserving their drawn diameter.
-            delayControls.setPadding(0, dp(36), 0, 0)
+            // Keep the full vertical height available to the BPM and FX buttons.
+            delayControls.setPadding(0, 0, 0, 0)
             effectsBody.addView(delayControls,LinearLayout.LayoutParams(0,-1,0.30f))
             // Dedicated non-interactive divider keeps every touch target on its own side.
             val beatFxMasterDivider = View(this).apply {
