@@ -402,16 +402,21 @@ internal class FreeLayoutHost(
                 // and leaves the rotary's own selectable frame visually empty.
                 // Only expose its text labels as independent elements.
                 if (keepAsUnit) addCandidate(view)
-                if (visualProvider != null && view.contentDescription?.toString() != "DUB ECHO POPUP") {
-                    fun collectTextDescendants(parent: ViewGroup, parentPath: String) {
-                        for (index in 0 until parent.childCount) {
-                            val child = parent.getChildAt(index)
-                            val childPath = "$parentPath/$index"
-                            if (child is TextView) collect(child, childPath)
-                            else (child as? ViewGroup)?.let { collectTextDescendants(it, childPath) }
+                if (visualProvider != null) {
+                    // The Dub Echo popup is an atomic Designer object. Never recurse
+                    // into it: detaching its rotary children emptied the panel and
+                    // left six loose dials floating over MASTER.
+                    if (view.contentDescription?.toString() != "DUB ECHO POPUP") {
+                        fun collectTextDescendants(parent: ViewGroup, parentPath: String) {
+                            for (index in 0 until parent.childCount) {
+                                val child = parent.getChildAt(index)
+                                val childPath = "$parentPath/$index"
+                                if (child is TextView) collect(child, childPath)
+                                else (child as? ViewGroup)?.let { collectTextDescendants(it, childPath) }
+                            }
                         }
+                        collectTextDescendants(group, path)
                     }
-                    collectTextDescendants(group, path)
                 } else {
                     for (index in 0 until group.childCount) collect(group.getChildAt(index), "$path/$index")
                 }
@@ -567,6 +572,14 @@ internal class FreeLayoutHost(
             val child = getChildAt(index)
             if (child.tag == elementId) {
                 child.alpha = 1f
+                if (elementId == "element_desc_dub_echo_popup") {
+                    // The popup starts INVISIBLE to prevent a startup flash. Its
+                    // contents must be restored too, not just the Designer frame.
+                    (child as? ViewGroup)?.getChildAt(0)?.let { content ->
+                        content.alpha = 1f
+                        content.visibility = View.VISIBLE
+                    }
+                }
                 break
             }
         }

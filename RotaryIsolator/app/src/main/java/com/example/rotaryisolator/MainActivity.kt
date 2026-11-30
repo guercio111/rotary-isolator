@@ -1047,14 +1047,14 @@ class MainActivity : Activity() {
                 freeHost.post {
                     if (::container.isInitialized && root.parent === container && freeHost.parent === container) {
                         freeHost.adoptLaidOutTree(root, root.scaleX.coerceAtLeast(0.01f))
-                        // The popup is a single Designer element. Keep it hidden in normal use,
-                        // but expose it as a preview whenever layout editing is active.
-                        freeHost.setElementVisibility("element_desc_dub_echo_popup", false)
                         // Apply the same stable-ID migration used by manual JSON import,
                         // but only after every live control (including all Beat keyboard
                         // keys) has been adopted into the host. This makes first-launch
                         // preload identical to re-importing the exact same project.
                         freeHost.reloadProfile()
+                        // Enforce the runtime default after import too: older JSON files
+                        // may contain the popup as visible. Edit mode previews it anyway.
+                        freeHost.setElementVisibility("element_desc_dub_echo_popup", false)
                         container.removeView(root)
                         freeHost.bringToFront()
                     }
@@ -2615,7 +2615,9 @@ class MainActivity : Activity() {
         // in portrait it overlays the dedicated MASTER section in the middle row.
         val dubPopup = DubPopupLayout(this).apply {
             contentDescription = "DUB ECHO POPUP"
-            alpha = 0f // Included in Designer adoption without flashing over MASTER at startup.
+            // Keep the popup out of the live screen before adoption. The Designer
+            // restores this inner view when its single wrapper is previewed.
+            visibility = View.INVISIBLE
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
             setPadding(dp(3), dp(3), dp(3), dp(3))
@@ -2624,7 +2626,6 @@ class MainActivity : Activity() {
                 setColor(Color.rgb(28, 33, 41))
                 setStroke(dp(1), colorDelay)
             }
-            visibility = View.VISIBLE
         }
         val dubPopupTitle = sectionLabel("DUB ECHO  •  TOCCA PER CHIUDERE", 11f, titleTint(colorDelay)).apply {
             isClickable = true
