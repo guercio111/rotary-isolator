@@ -140,7 +140,9 @@ class MainActivity : Activity() {
     @Volatile private var delaySyncOffsetMs = 0f
     // Shared FX phase trim is anchored to the MASTER beat, not to the selected
     // subdivision. A division change therefore cannot rescale the correction.
-    // The value is a fraction of one full master beat and never changes MASTER BPM.
+    // The value is an unwrapped offset measured in MASTER-beat fractions. It may span
+    // several beats so long divisions (especially 16 beats) can use their full jog range;
+    // each selected division wraps this shared offset to its own cycle. MASTER BPM is untouched.
     @Volatile private var fxPhaseOffsetBeatFraction = 0f
     // Automatic route-latency compensation stays in absolute milliseconds.
     // The normalized jog remains independent, so every unheld division receives
@@ -194,7 +196,7 @@ class MainActivity : Activity() {
         val cycleCount = ((previousUserPhase - desiredUserPhase) / period).roundToInt()
         val continuousUserPhase = desiredUserPhase + cycleCount * period
         fxPhaseOffsetBeatFraction =
-            (wrapFxPhaseOffsetMs(continuousUserPhase, masterPeriod) / masterPeriod).coerceIn(-0.49f, 0.49f)
+            continuousUserPhase / masterPeriod
     }
     private fun setCurrentFxPhaseOffsetMs(value: Float) {
         val index = delayDivision.coerceIn(0, 9)
@@ -1962,7 +1964,7 @@ class MainActivity : Activity() {
             // Do not derive the step from the MASTER detector: AUTO/LOCK can
             // hold a slightly different effective FX BPM, amplified at the extremes.
             val fxPeriodMs = currentFxPeriodMs().coerceAtLeast(1f)
-            val stepMs = -fxPeriodMs * direction / 128f
+            val stepMs = -fxPeriodMs * direction / 512f
             adjustCurrentFxPhaseOffsetMs(stepMs)
             refreshFxPhaseUi()
             // Keep the jog handle locked to the same measured phase used by
