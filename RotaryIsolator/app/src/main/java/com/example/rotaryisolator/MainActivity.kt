@@ -1949,7 +1949,7 @@ class MainActivity : Activity() {
             // Do not derive the step from the MASTER detector: AUTO/LOCK can
             // hold a slightly different effective FX BPM, amplified at the extremes.
             val fxPeriodMs = currentFxPeriodMs().coerceAtLeast(1f)
-            val stepMs = -fxPeriodMs * direction / 512f
+            val stepMs = -fxPeriodMs * direction / 128f
             adjustCurrentFxPhaseOffsetMs(stepMs)
             refreshFxPhaseUi()
             // Keep the jog handle locked to the same measured phase used by
