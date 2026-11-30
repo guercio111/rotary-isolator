@@ -53,21 +53,46 @@ class MainActivity : Activity() {
             val centerY = height * 0.5f
             val markerHalfHeight = dp(9).toFloat()
 
+            // The green marker is the fixed MASTER phase reference.
             canvas.drawLine(masterX, centerY - markerHalfHeight, masterX, centerY + dp(1), masterPaint)
             dotPaint.color = Color.rgb(45, 235, 105)
             canvas.drawCircle(masterX, centerY - markerHalfHeight, dp(5).toFloat(), dotPaint)
 
-            // Do not draw a false "aligned" yellow marker until Android provides
-            // valid monotonic timestamps for both capture and playback streams.
-            val phaseErrorMs = currentFxPhaseErrorMs()
-            if (phaseErrorMs.isFinite()) {
-                val fxPeriodMs = currentFxPeriodMs()
-                val fxFraction = (phaseErrorMs / fxPeriodMs).coerceIn(-0.5f, 0.5f)
-                val fxProgress = (100f - fxFraction * 200f).coerceIn(0f, 200f)
-                val fxX = startX + (endX - startX) * (fxProgress / 200f)
+            // The yellow marker is a live sweep, not a static latency readout.
+            // Its cycle is the selected FX division, while its origin remains
+            // anchored to the validated MASTER clock. This changes only drawing:
+            // BPM detection, phase jog, HOLD/LOCK and the DSP are untouched.
+            val masterPhaseMs = validatedBeatEngine.getPhaseMs()
+            val masterPeriodMs = validatedBeatEngine.getPeriodMs()
+            val fxPeriodMs = currentFxPeriodMs().toDouble()
+            if (masterPhaseMs > 0L && masterPeriodMs > 0.0 && fxPeriodMs > 0.0) {
+                val measuredOffset = currentFxPhaseErrorMs()
+                val phaseOffsetMs = if (measuredOffset.isFinite()) {
+                    measuredOffset.toDouble()
+                } else {
+                    wrapFxPhaseOffsetMs(
+                        currentFxPhaseOffsetMs() + delaySyncOffsetMs,
+                        fxPeriodMs.toFloat()
+                    ).toDouble()
+                }
+                val nowMs = android.os.SystemClock.elapsedRealtime()
+                var cycle = ((nowMs - masterPhaseMs).toDouble() + phaseOffsetMs) % fxPeriodMs
+                if (cycle < 0.0) cycle += fxPeriodMs
+                var signedCycle = cycle / fxPeriodMs
+                if (signedCycle > 0.5) signedCycle -= 1.0
+
+                // Center means phase-aligned. The marker sweeps across the track
+                // once per selected division and wraps smoothly at either edge.
+                val fxX = (masterX - signedCycle.toFloat() * (endX - startX))
+                    .coerceIn(startX, endX)
                 canvas.drawLine(fxX, centerY - dp(1), fxX, centerY + markerHalfHeight, fxPaint)
                 dotPaint.color = Color.rgb(255, 190, 45)
                 canvas.drawCircle(fxX, centerY + markerHalfHeight, dp(5).toFloat(), dotPaint)
+
+                // Request another frame only while the musical clock is active.
+                if (bpmAnalyzerOn || autoBpmEnabled || delayClockLocked) {
+                    postInvalidateOnAnimation()
+                }
             }
         }
     }
