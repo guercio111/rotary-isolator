@@ -418,25 +418,34 @@ internal class SchroederReverb(private val sampleRate: Int) {
             }.coerceIn(0f, 0.86f)
         }
         val tone = delayTonePercent.coerceIn(0, 100) / 100f
+        // Perceptual TONE travel: gentle at the beginning and end, with the
+        // strongest spectral movement through the middle of the knob.
+        // Smoothstep keeps the response continuous (including at both limits).
+        val toneResponse = tone * tone * (3f - 2f * tone)
         // Shared nominal injection and output calibration across all voicings.
         // Feedback and spectrum define their character, not compensating boosts.
         val delayInputGain = 0.70f
         val delayToneHz = when (mode) {
-            0 -> 15000f + tone * 3000f
-            1 -> 8000f + tone * 7500f
+            // SHORT remains bright, but has enough cutoff range to make the
+            // whole TONE travel clearly useful without changing its midpoint.
+            0 -> 12000f + toneResponse * 9000f
+            // LONG gets a wider, darker-to-brighter sweep around its old midpoint.
+            1 -> 5000f + toneResponse * 13500f
             // DUB: keep the first repeat clear; the RMX-style filter colors
             // the regenerating repeats rather than merely lowering their level.
-            else -> 4200f + tone * 7800f
+            else -> 4200f + toneResponse * 7800f
         }
         val targetModeOutputGain = 1.00f
         val delayToneAlpha = (1f - exp((-2.0 * PI * delayToneHz / sampleRate).toFloat())).coerceIn(0.001f, 1f)
         // DUB TONE adapts the RMX filter-width range: narrow/darker at the
         // bottom of the control, normal through its middle, wide/brighter at top.
         // The first repeat stays more open than the recirculating feedback.
-        val delayFeedbackToneHz = if (mode == 2) {
-            1300f + tone * 6500f
-        } else {
-            delayToneHz
+        // Apply the progressive TONE curve only inside the regeneration path.
+        // The first audible beat-locked tap keeps Build 1404's exact filter.
+        val delayFeedbackToneHz = when (mode) {
+            0 -> 15000f + toneResponse * 3000f
+            1 -> 8000f + toneResponse * 7500f
+            else -> 1300f + toneResponse * 6500f
         }
         // Keep subsonic energy out without sacrificing the LOW band selected
         // by the existing LOW / MID / HIGH Beat FX buttons.
