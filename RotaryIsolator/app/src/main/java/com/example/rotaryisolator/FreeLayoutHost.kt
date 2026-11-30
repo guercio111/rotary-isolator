@@ -565,6 +565,13 @@ internal class FreeLayoutHost(
         val current = placements[elementId] ?: return
         if (current.visible == visible) return
         placements[elementId] = current.copy(visible = visible).normalized()
+        for (index in 0 until childCount) {
+            val child = getChildAt(index)
+            if (child.tag == elementId) {
+                child.alpha = 1f
+                break
+            }
+        }
         requestLayout()
         invalidate()
         saveProfile()
