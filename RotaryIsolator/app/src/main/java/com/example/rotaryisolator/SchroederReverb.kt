@@ -204,7 +204,8 @@ internal class SchroederReverb(private val sampleRate: Int) {
     private var delayTargetCandidateSamples = sampleRate * 0.5f
     private var delayTargetStableSamples = 0
     private val delayTargetStabilitySamples = (sampleRate * 0.075f).toInt().coerceAtLeast(1)
-    private val delayTargetJitterSamples = sampleRate * 0.002f
+    // BPM tracking must scale with the selected delay: a fixed 2 ms deadband
+    // hides meaningful tempo corrections on short divisions (especially 1/16 and 1/8).
     // Smooth mode/feedback/tone changes so coefficient jumps cannot excite the loop.
     private var smoothedDelayFeedback = 0f
     private var smoothedDelayInputGain = 0.68f
@@ -525,7 +526,8 @@ internal class SchroederReverb(private val sampleRate: Int) {
         } else {
             // Do not restart the fade for every small BPM/TIME update. Wait until
             // the target has been stable for 75 ms, then perform one clean handoff.
-            if (abs(targetDelaySamples - delayTargetCandidateSamples) > delayTargetJitterSamples) {
+            val targetJitterSamples = (targetDelaySamples * 0.002f).coerceAtLeast(1f)
+            if (abs(targetDelaySamples - delayTargetCandidateSamples) > targetJitterSamples) {
                 delayTargetCandidateSamples = targetDelaySamples
                 delayTargetStableSamples = 0
             } else {
@@ -534,7 +536,7 @@ internal class SchroederReverb(private val sampleRate: Int) {
             }
             if (!delayDivisionSwitch &&
                 delayTargetStableSamples >= delayTargetStabilitySamples &&
-                abs(targetDelaySamples - delayTransitionToSamples) > sampleRate * 0.005f) {
+                abs(targetDelaySamples - delayTransitionToSamples) > (targetDelaySamples * 0.002f).coerceAtLeast(1f)) {
                 delayTransitionFromSamples = delayTransitionToSamples
                 delayTransitionToSamples = targetDelaySamples
                 delayTransitionPosition = 0
