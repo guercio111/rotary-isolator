@@ -205,8 +205,6 @@ internal class FreeLayoutHost(
     private var selectionEndY = 0f
     private var selectingArea = false
     private var draggingElementId: String? = null
-    // Let the popup title receive its own touch stream so its drag handler is reachable.
-    private var popupTitleTouchActive = false
     private var dragLastX = 0f
     private var dragLastY = 0f
     private val movementRegions = HashMap<String, RectF>()
@@ -803,32 +801,11 @@ internal class FreeLayoutHost(
     private fun isSelectableElement(id: String): Boolean = !id.startsWith("__visual_decoration__")
 
     override fun onInterceptTouchEvent(event: MotionEvent): Boolean {
-        if (!editMode) {
-            popupTitleTouchActive = false
-            return false
-        }
-        // The editor normally intercepts all touches to select controls. The Dub
-        // popup title is the one exception: it must receive DOWN/MOVE/UP itself
-        // or the title's drag listener can never run.
-        if (popupTitleTouchActive) {
-            if (event.actionMasked == MotionEvent.ACTION_UP ||
-                event.actionMasked == MotionEvent.ACTION_CANCEL) {
-                popupTitleTouchActive = false
-            }
-            return false
-        }
-        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-            val popup = findElement("element_desc_dub_echo_popup")
-            val titleBand = 30f * resources.displayMetrics.density
-            val inPopupTitle = popup != null &&
-                event.x >= popup.left && event.x <= popup.right &&
-                event.y >= popup.top && event.y <= minOf(popup.bottom.toFloat(), popup.top + titleBand)
-            if (inPopupTitle) {
-                popupTitleTouchActive = true
-                return false
-            }
-        }
-        return true
+        // In Designer mode the host owns the complete touch sequence for every
+        // element, including the Dub popup title. Previously the title was
+        // exempted and its nested listener stole DOWN/MOVE from the editor,
+        // preventing reliable selection, drag and resize operations.
+        return editMode
     }
 
     /** Tap selects only. Position changes are performed through the precision controls. */

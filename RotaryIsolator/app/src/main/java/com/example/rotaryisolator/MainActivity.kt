@@ -2627,44 +2627,15 @@ class MainActivity : Activity() {
                 setStroke(dp(1), colorDelay)
             }
         }
-        val dubPopupTitle = sectionLabel("DUB ECHO  •  TRASCINA PER SPOSTARE", 11f, titleTint(colorDelay)).apply {
+        val dubPopupTitle = sectionLabel("DUB ECHO", 11f, titleTint(colorDelay)).apply {
+            // Normal mode: tap the title to close the popup. Designer mode:
+            // FreeLayoutHost intercepts the complete gesture and moves/selects
+            // the popup as one atomic element, so this child must not consume it.
             isClickable = true
             setOnClickListener {
-                dubPopupManuallyOpen = false
-                refreshDubPopup?.invoke()
-            }
-            var lastRawX = 0f
-            var lastRawY = 0f
-            var dragMoved = false
-            setOnTouchListener { _, event ->
-                val host = freeLayoutHost
-                if (host?.isEditMode() != true) return@setOnTouchListener false
-                when (event.actionMasked) {
-                    android.view.MotionEvent.ACTION_DOWN -> {
-                        lastRawX = event.rawX
-                        lastRawY = event.rawY
-                        dragMoved = false
-                        host.beginElementDrag("element_desc_dub_echo_popup")
-                        true
-                    }
-                    android.view.MotionEvent.ACTION_MOVE -> {
-                        val dx = event.rawX - lastRawX
-                        val dy = event.rawY - lastRawY
-                        if (!dragMoved && (kotlin.math.abs(dx) + kotlin.math.abs(dy) > dp(3))) dragMoved = true
-                        if (dragMoved) host.moveElementByPixels("element_desc_dub_echo_popup", dx, dy)
-                        lastRawX = event.rawX
-                        lastRawY = event.rawY
-                        true
-                    }
-                    android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
-                        host.finishElementDrag()
-                        if (!dragMoved) {
-                            dubPopupManuallyOpen = false
-                            refreshDubPopup?.invoke()
-                        }
-                        true
-                    }
-                    else -> true
+                if (freeLayoutHost?.isEditMode() != true) {
+                    dubPopupManuallyOpen = false
+                    refreshDubPopup?.invoke()
                 }
             }
         }
