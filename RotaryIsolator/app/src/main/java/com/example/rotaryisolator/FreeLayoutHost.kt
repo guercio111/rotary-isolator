@@ -402,7 +402,7 @@ internal class FreeLayoutHost(
                 // and leaves the rotary's own selectable frame visually empty.
                 // Only expose its text labels as independent elements.
                 if (keepAsUnit) addCandidate(view)
-                if (visualProvider != null) {
+                if (visualProvider != null && view.contentDescription?.toString() != "DUB ECHO POPUP") {
                     fun collectTextDescendants(parent: ViewGroup, parentPath: String) {
                         for (index in 0 until parent.childCount) {
                             val child = parent.getChildAt(index)
@@ -1148,6 +1148,16 @@ internal class FreeLayoutHost(
     private fun resizeSelected(dw: Float, dh: Float) {
         val targets = selectedPlacements()
         if (targets.isEmpty()) { requireSelection(); return }
+        // Dub Echo is an atomic group containing rotary controls. Resize it uniformly
+        // in physical pixels so its dials remain circular and its selection bounds
+        // continue to match the visible popup instead of leaving empty frame space.
+        if (targets.size == 1 && targets.single().elementId == "element_desc_dub_echo_popup") {
+            val popup = targets.single()
+            val factor = if (dw != 0f) 1f + dw / popup.width.coerceAtLeast(0.0001f)
+                else 1f + dh / popup.height.coerceAtLeast(0.0001f)
+            resizeSelectedByFactor(factor)
+            return
+        }
         val left = targets.minOf { it.x }
         val top = targets.minOf { it.y }
         val right = targets.maxOf { it.x + it.width }
