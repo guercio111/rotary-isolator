@@ -2314,8 +2314,10 @@ class MainActivity : Activity() {
                     // Preserve the actual manual delay time when changing voicing,
                     // then map it into the new effect's own TIME range.
                     val previousManualTimeMs = if (delayManualMode) manualDelayTimeMs() else 0f
+                    val wasDubSelected = delayMode == 2
                     selectedBeatFx = index
                     delayMode = index
+                    dubPopupManuallyOpen = if (index == 2) (!wasDubSelected || !dubPopupManuallyOpen) else false
                     if (delayManualMode) {
                         delayManualTimePercent = timePercentForManualDelayMs(previousManualTimeMs, index)
                         delayTimeDial?.setValueExternally(delayManualTimePercent)
