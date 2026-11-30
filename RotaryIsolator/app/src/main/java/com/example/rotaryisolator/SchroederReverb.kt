@@ -536,7 +536,7 @@ internal class SchroederReverb(private val sampleRate: Int) {
             }
             if (!delayDivisionSwitch &&
                 delayTargetStableSamples >= delayTargetStabilitySamples &&
-                abs(targetDelaySamples - delayTransitionToSamples) > (targetDelaySamples * 0.002f).coerceAtLeast(1f)) {
+                abs(targetDelaySamples - delayTransitionToSamples) > (targetDelaySamples * 0.002f).coerceAtLeast(sampleRate * 0.0005f)) {
                 delayTransitionFromSamples = delayTransitionToSamples
                 delayTransitionToSamples = targetDelaySamples
                 delayTransitionPosition = 0
