@@ -2453,8 +2453,6 @@ class MainActivity : Activity() {
         refreshDubPopup = {
             val dubSelected = delayMode == 2
             frequencyRow.visibility = if (dubSelected) View.GONE else View.VISIBLE
-            delayFeedbackDial.visibility = if (dubSelected) View.GONE else View.VISIBLE
-            delayToneDial.visibility = if (dubSelected) View.GONE else View.VISIBLE
         }
         refreshDubPopup?.invoke()
         fun addFrequencyButton(caption: String, isSelected: () -> Boolean, toggle: () -> Unit) {
