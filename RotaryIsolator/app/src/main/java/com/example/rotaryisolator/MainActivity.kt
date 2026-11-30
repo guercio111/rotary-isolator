@@ -114,7 +114,7 @@ class MainActivity : Activity() {
     @Volatile private var delayMode = 2 // 0 SHORT DELAY, 1 LONG DELAY, 2 DUB ECHO
     @Volatile private var selectedBeatFx = 2 // 0 SHORT, 1 LONG, 2 DUB ECHO, 3 REVERB
     @Volatile private var delayMix = 0
-    @Volatile private var delayFeedbackPercent = 52
+    @Volatile private var delayFeedbackPercent = 0
     @Volatile private var delayTonePercent = 50
     @Volatile private var fxLowEnabled = false
     @Volatile private var fxMidEnabled = false
@@ -397,7 +397,18 @@ class MainActivity : Activity() {
         reverbFeedbackPercent = prefs.getInt("reverb_feedback", 50).coerceIn(0,100)
         reverbColorPercent = prefs.getInt("reverb_color", 50).coerceIn(0,100)
         delayMix = 0 // Il livello Delay parte sempre chiuso all’avvio dell’app.
-        delayFeedbackPercent = prefs.getInt("beat_fx_delay_feedback", 52).coerceIn(0,90)
+        // One-time migration: reset the old 52% factory value to true silence.
+        // After this migration, the user's own FEEDBACK setting remains persistent.
+        val delayFeedbackZeroDefaultApplied = prefs.getBoolean("beat_fx_feedback_zero_default_applied", false)
+        delayFeedbackPercent = if (delayFeedbackZeroDefaultApplied) {
+            prefs.getInt("beat_fx_delay_feedback", 0).coerceIn(0,90)
+        } else {
+            prefs.edit()
+                .putInt("beat_fx_delay_feedback", 0)
+                .putBoolean("beat_fx_feedback_zero_default_applied", true)
+                .apply()
+            0
+        }
         delayTonePercent = prefs.getInt("beat_fx_delay_tone", 50).coerceIn(0,100)
         // Keep the previous independent band preferences. On the first launch
         // after this update, establish FX LOW as OFF by default; later manual
