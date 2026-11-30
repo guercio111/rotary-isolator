@@ -1466,7 +1466,7 @@ class MainActivity : Activity() {
         // Wait for a stable tempo estimate, then align once to the same onset
         // engine used by the main clock. Never run a second independent detector.
         if (autoBpmEnabled && !delayClockLocked && !autoPhaseSynced && detected > 0f &&
-            period > 0.0 && confidence >= 0.45f) {
+            period > 0.0 && confidence >= 0.45f && validatedBeatEngine.isTempoStable()) {
             autoPhaseSynced = validatedBeatEngine.sync(nowMs)
             phase = validatedBeatEngine.getPhaseMs()
             period = validatedBeatEngine.getPeriodMs()
