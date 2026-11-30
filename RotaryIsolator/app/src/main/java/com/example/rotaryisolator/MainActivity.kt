@@ -445,16 +445,20 @@ class MainActivity : Activity() {
         } else {
             intArrayOf(2, 3, 4, 5, 6, 7, 8)[storedDelayDivision.coerceIn(0, 6)]
         }
-        // Restore all ten independent phase trims before the FX UI is built.
-        phaseHoldPhase = FloatArray(10) { index ->
-            prefs.getFloat("fx_phase_division_$index", 0f).coerceIn(-0.49f, 0.49f)
-        }
+        // Phase trims are session-only: never resurrect a correction from an
+        // earlier run. Older persisted values are deliberately ignored and cleared.
+        phaseHoldPhase = FloatArray(10)
+        phaseHoldEnabled = BooleanArray(10)
+        prefs.edit().apply {
+            for (index in 0..9) putFloat("fx_phase_division_$index", 0f)
+            putBoolean("auto_bpm_enabled", false)
+        }.apply()
         delayManualMode = prefs.getBoolean("dub_delay_manual_mode", false)
         delayManualTimePercent = prefs.getFloat("dub_delay_manual_time_percent", 50f).coerceIn(0f,100f)
         prefs.edit().putBoolean("dub_delay_division_v10", true).apply()
         delayMode = prefs.getInt("dub_delay_mode", 2).coerceIn(0,2)
         delayBpmCorrection = prefs.getFloat("reverb_delay_bpm_correction", 0f).coerceIn(-10f,10f)
-        autoBpmEnabled = prefs.getBoolean("auto_bpm_enabled", false)
+        autoBpmEnabled = false
         delayBpm = (prefs.all["reverb_delay_bpm"] as? Number)?.toFloat()?.coerceIn(60f,180f) ?: 120f
         delayTapBpm = prefs.getFloat("reverb_delay_tap_bpm", (delayBpm / (1f + delayBpmCorrection / 100f)).coerceIn(60f,180f)).coerceIn(60f,180f)
         delayBpm = (delayTapBpm * (1f + delayBpmCorrection / 100f)).coerceIn(60f,180f)
@@ -850,8 +854,7 @@ class MainActivity : Activity() {
                 putFloat("previous_hpf",previousFilters[0]).putFloat("previous_resonance",previousFilters[2])
                 putFloat("section_previous_hpf",sectionPreviousFilters[0]).putFloat("section_previous_resonance",sectionPreviousFilters[2])
                 modes.forEach{(k,v)->putBoolean("mode_$k",v)}
-                val savedDivisionPhases = phaseHoldPhase
-                for (i in 0..9) putFloat("fx_phase_division_$i", savedDivisionPhases[i])
+                // FX phase trims are intentionally not persisted across app restarts.
             }.apply()
     }
 
@@ -1463,7 +1466,7 @@ class MainActivity : Activity() {
         // Wait for a stable tempo estimate, then align once to the same onset
         // engine used by the main clock. Never run a second independent detector.
         if (autoBpmEnabled && !delayClockLocked && !autoPhaseSynced && detected > 0f &&
-            period > 0.0 && confidence >= 0.30f) {
+            period > 0.0 && confidence >= 0.45f) {
             autoPhaseSynced = validatedBeatEngine.sync(nowMs)
             phase = validatedBeatEngine.getPhaseMs()
             period = validatedBeatEngine.getPeriodMs()
@@ -2075,34 +2078,31 @@ class MainActivity : Activity() {
                 validatedBeatEngine.setPitchPercent(0f)
                 delayClockLocked = false
                 validatedBeatEngine.setClockLocked(false)
-                val resetNow = android.os.SystemClock.elapsedRealtime()
-                // Re-acquire only when the tempo estimate is already stable.
-                // Otherwise AUTO remains free to acquire phase when confidence recovers.
-                val resetSynced = validatedBeatEngine.getConfidence() >= 0.30f &&
-                    validatedBeatEngine.sync(resetNow)
-                // Keep the measured capture/playback latency compensated when RST
-                // clears the FX phase. Zeroing this trim would put the return late
-                // by the full output latency and can sound like counter-beat.
-                delayBpm = validatedBeatEngine.getClockBpm().takeIf { it > 0f }?.coerceIn(60f,180f) ?: delayBpm
-                val resetFxOffset = if (fxOutputLatencyMs.isFinite()) -fxOutputLatencyMs else 0f
+                // RST means a genuinely clean phase restart: discard detector history,
+                // all manual division trims and any previous AUTO acquisition.
+                validatedBeatEngine.reset()
+                autoPhaseSynced = false
+                autoBpmHistory.clear()
+                autoBpmPreviousBass = 0f
+                autoBpmLowpassState = 0f
+                autoBpmLastAnalysisMs = 0L
+                autoBpmHasEstimate = false
+                autoBpmNextBeatMs = 0L
+                delayTapIntervals.clear()
                 delaySyncOffsetMs = 0f
                 phaseHoldEnabled = BooleanArray(10)
                 phaseHoldPhase = FloatArray(10)
                 repaintDivisionButtons?.invoke()
-                fxAutoPhaseCompensationMs = resetFxOffset
+                // Latency compensation is recalculated from the current audio route.
+                fxAutoPhaseCompensationMs = 0f
+                fxStartupPhaseAligned = false
                 fxBpmLastBeatIndex = Long.MIN_VALUE
+                bpmLastBeatIndex = Long.MIN_VALUE
                 refreshFxPhaseUi()
                 fxPhaseSeek?.progress = 200
                 phaseJogLastProgress = 200
                 fxPhaseSeek?.invalidate()
-                val resetPhase = validatedBeatEngine.getPhaseMs()
-                autoPhaseSynced = resetSynced && resetPhase > 0L
-                if (autoPhaseSynced) {
-                    autoBpmNextBeatMs = resetPhase + validatedBeatEngine.getPeriodMs().toLong()
-                    bpmLastBeatIndex = Long.MIN_VALUE
-                } else {
-                    bpmReadout?.text = "ATTENDI BPM STABILE"
-                }
+                bpmReadout?.text = "ATTENDI BPM STABILE"
                 bpmFineSeek?.progress = 100
                 lockButton.text = "LOCK"
                 paintClockButton(lockButton, false)
