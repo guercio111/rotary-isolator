@@ -2290,6 +2290,7 @@ class MainActivity : Activity() {
         val modeLabels = arrayOf("SHORT DELAY", "LONG DELAY", "DUB ECHO")
         val modeViews = ArrayList<TextView>()
         var refreshDubPopup: (() -> Unit)? = null
+        var dubPopupManuallyOpen = false
         fun paintModeButtons() {
             modeViews.forEachIndexed { index, button ->
                 val selected = selectedBeatFx == index
@@ -2610,7 +2611,14 @@ class MainActivity : Activity() {
             }
             visibility = View.GONE
         }
-        dubPopup.addView(sectionLabel("DUB ECHO", 11f, titleTint(colorDelay)), LinearLayout.LayoutParams(-1, dp(18)))
+        val dubPopupTitle = sectionLabel("DUB ECHO  •  TOCCA PER CHIUDERE", 11f, titleTint(colorDelay)).apply {
+            isClickable = true
+            setOnClickListener {
+                dubPopupManuallyOpen = false
+                refreshDubPopup?.invoke()
+            }
+        }
+        dubPopup.addView(dubPopupTitle, LinearLayout.LayoutParams(-1, dp(18)))
         fun dubDialRow(vararg dials: View): LinearLayout = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
@@ -2702,13 +2710,16 @@ class MainActivity : Activity() {
             }
             refreshDubPopup = {
                 val dubSelected = delayMode == 2
-                masterColumn.visibility = if (dubSelected) View.INVISIBLE else View.VISIBLE
-                dubPopup.visibility = if (dubSelected) View.VISIBLE else View.GONE
+                val popupVisible = dubSelected && dubPopupManuallyOpen
+                masterColumn.visibility = if (popupVisible) View.INVISIBLE else View.VISIBLE
+                dubPopup.visibility = if (popupVisible) View.VISIBLE else View.GONE
                 frequencyRow.visibility = if (dubSelected) View.GONE else View.VISIBLE
-                delayFeedbackDial.visibility = if (dubSelected) View.GONE else View.VISIBLE
-                delayToneDial.visibility = if (dubSelected) View.GONE else View.VISIBLE
+                // FEEDBACK and TONE remain available in the main DELAY panel in every mode.
+                delayFeedbackDial.visibility = View.VISIBLE
+                delayToneDial.visibility = View.VISIBLE
                 dubFeedbackDial.setValueExternally(delayFeedbackPercent.toFloat())
                 dubFilterDial.setValueExternally(delayTonePercent.toFloat())
+                dubPopupTitle.text = if (popupVisible) "DUB ECHO  •  TOCCA PER CHIUDERE" else "DUB ECHO"
             }
             refreshDubPopup?.invoke()
             effectsBody.addView(masterOverlay,LinearLayout.LayoutParams(0,-1,0.20f))
@@ -2748,13 +2759,16 @@ class MainActivity : Activity() {
                 portraitMasterSection.addView(masterOverlay, LinearLayout.LayoutParams(-1, -1))
                 refreshDubPopup = {
                     val dubSelected = delayMode == 2
-                    originalMasterContent.visibility = if (dubSelected) View.INVISIBLE else View.VISIBLE
-                    dubPopup.visibility = if (dubSelected) View.VISIBLE else View.GONE
+                    val popupVisible = dubSelected && dubPopupManuallyOpen
+                    originalMasterContent.visibility = if (popupVisible) View.INVISIBLE else View.VISIBLE
+                    dubPopup.visibility = if (popupVisible) View.VISIBLE else View.GONE
                     frequencyRow.visibility = if (dubSelected) View.GONE else View.VISIBLE
-                    delayFeedbackDial.visibility = if (dubSelected) View.GONE else View.VISIBLE
-                    delayToneDial.visibility = if (dubSelected) View.GONE else View.VISIBLE
+                    // FEEDBACK and TONE remain available in the main DELAY panel in every mode.
+                    delayFeedbackDial.visibility = View.VISIBLE
+                    delayToneDial.visibility = View.VISIBLE
                     dubFeedbackDial.setValueExternally(delayFeedbackPercent.toFloat())
                     dubFilterDial.setValueExternally(delayTonePercent.toFloat())
+                    dubPopupTitle.text = if (popupVisible) "DUB ECHO  •  TOCCA PER CHIUDERE" else "DUB ECHO"
                 }
                 refreshDubPopup?.invoke()
             }
