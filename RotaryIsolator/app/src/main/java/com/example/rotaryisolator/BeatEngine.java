@@ -144,7 +144,12 @@ public final class BeatEngine {
             fraction = Math.max(-0.5, Math.min(0.5, fraction));
         }
         double phaseAge = bestAge + fraction;
-        phaseMs = nowMs - Math.round(phaseAge * HOP_MS);
+        // FFT novelty is timestamped when the 1024-sample window is complete,
+        // but its energy/onset estimate is centered half a window earlier.
+        // Remove that fixed analysis-window group delay so AUTO aligns to the
+        // actual musical transient rather than ~10.7 ms after it.
+        long fftCenterDelayMs = Math.round(1000.0 * FFT_SIZE / (2.0 * SAMPLE_RATE));
+        phaseMs = nowMs - Math.round(phaseAge * HOP_MS) - fftCenterDelayMs;
         locked = true;
         return true;
     }
