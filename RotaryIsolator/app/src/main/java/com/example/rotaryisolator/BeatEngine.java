@@ -39,6 +39,8 @@ public final class BeatEngine {
         lastAnalysisMs = phaseMs = 0L;
         periodMs = 0.0;
         locked = false;
+        // A reset is a complete new-track boundary, including any pitch trim.
+        pitchPercent = 0f;
         for (int i = 0; i < sampleWindow.length; i++) sampleWindow[i] = 0f;
         for (int i = 0; i < previousMagnitude.length; i++) previousMagnitude[i] = 0f;
     }
