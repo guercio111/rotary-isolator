@@ -2090,7 +2090,7 @@ class MainActivity : Activity() {
                 phaseHoldPhase = FloatArray(10)
                 repaintDivisionButtons?.invoke()
                 fxAutoPhaseCompensationMs = resetFxOffset
-                fxPhaseOffsetBeatFraction = 0f
+                fxPhaseOffsetFraction = 0f
                 fxBpmLastBeatIndex = Long.MIN_VALUE
                 refreshFxPhaseUi()
                 fxPhaseSeek?.progress = 200
