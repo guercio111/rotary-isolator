@@ -5,6 +5,7 @@ package com.example.rotaryisolator
 // Build 1378: expose Dub Echo popup as one movable/resizable Designer element.
 // Build 1383: keep the hidden popup available in edit preview after layout reload.
 // Build 1384: compile fix for the popup's stable Designer element ID.
+// Build 1387: keep the complete popup atomic and preserve round knobs while resizing.
 // Build validation: keep Dub controls separate from the shared Beat FX band buttons.
 
 import android.app.Activity
