@@ -1947,7 +1947,7 @@ class MainActivity : Activity() {
             // a decisive coarse step; 16 beats needs a much finer step.
             // Keep the 16-beat arrow step practical: 1/128 of its full cycle
             // gives a usable correction without requiring hundreds of presses.
-            // 1/16 retains its coarser 4x step because its absolute period is tiny.
+            // 1/16 retains its coarser 4x step because its absolute period is tiny; 16 uses the normal step.
             val nudgeScale = if (delayDivision == 0) 4f else 1f
             val stepMs = -fxPeriodMs * direction / 128f * nudgeScale
             adjustCurrentFxPhaseOffsetMs(stepMs)
