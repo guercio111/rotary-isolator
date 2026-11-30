@@ -63,10 +63,11 @@ class MainActivity : Activity() {
             // valid monotonic timestamps for both capture and playback streams.
             val phaseErrorMs = currentFxPhaseErrorMs()
             if (phaseErrorMs.isFinite()) {
-                val fxPeriodMs = currentFxPeriodMs()
-                val fxFraction = (phaseErrorMs / fxPeriodMs).coerceIn(-0.5f, 0.5f)
-                val fxProgress = (100f - fxFraction * 200f).coerceIn(0f, 200f)
-                val fxX = startX + (endX - startX) * (fxProgress / 200f)
+                val fxPeriodMs = currentFxPeriodMs().coerceAtLeast(1f)
+                val halfRange = (fxPeriodMs * 0.5f).coerceAtLeast(1f)
+                // Match the exact 0..400 scale used by the SeekBar thumb.
+                val fxProgress = (200f - phaseErrorMs / halfRange * 200f).coerceIn(0f, 400f)
+                val fxX = startX + (endX - startX) * (fxProgress / 400f)
                 canvas.drawLine(fxX, centerY - dp(1), fxX, centerY + markerHalfHeight, fxPaint)
                 dotPaint.color = Color.rgb(255, 190, 45)
                 canvas.drawCircle(fxX, centerY + markerHalfHeight, dp(5).toFloat(), dotPaint)
