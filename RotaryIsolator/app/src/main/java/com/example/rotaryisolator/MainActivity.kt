@@ -1945,11 +1945,10 @@ class MainActivity : Activity() {
             val fxPeriodMs = currentFxPeriodMs().coerceAtLeast(1f)
             // Extreme divisions need different jog increments: 1/16 needs
             // a decisive coarse step; 16 beats needs a much finer step.
-            val nudgeScale = when (delayDivision) {
-                0 -> 4f
-                9 -> 0.125f
-                else -> 1f
-            }
+            // Keep the 16-beat arrow step practical: 1/128 of its full cycle
+            // gives a usable correction without requiring hundreds of presses.
+            // 1/16 retains its coarser 4x step because its absolute period is tiny.
+            val nudgeScale = if (delayDivision == 0) 4f else 1f
             val stepMs = -fxPeriodMs * direction / 128f * nudgeScale
             adjustCurrentFxPhaseOffsetMs(stepMs)
             refreshFxPhaseUi()
@@ -2225,11 +2224,11 @@ class MainActivity : Activity() {
                         // Preserve the full-range drag for ordinary divisions.
                         // At 1/16 use a little more travel per pixel; at 16 beats
                         // reduce travel per pixel so the marker can be placed precisely.
-                        val seekScale = when (delayDivision) {
-                            0 -> 2f
-                            9 -> 0.125f
-                            else -> 1f
-                        }
+                        // The jog track must always span exactly one selected FX
+                        // cycle, matching the phase marker and the +/- half-cycle range.
+                        // Division-specific scaling here made 1/16 wrap twice and
+                        // limited 16-beat travel to only one eighth of its cycle.
+                        val seekScale = 1f
                         val stepMs = -delta * fxPeriodMs / 400f * seekScale
                         adjustCurrentFxPhaseOffsetMs(stepMs)
                         refreshFxPhaseUi()
