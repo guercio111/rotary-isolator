@@ -354,7 +354,7 @@ internal class SchroederReverb(private val sampleRate: Int) {
         delayManualTimeMs: Float = 500f,
         delayManualMode: Boolean = false,
         delayMode: Int = 2,
-        delayFeedbackPercent: Int = 52,
+        delayFeedbackPercent: Int = 0,
         delayTonePercent: Int = 50,
         fxLowEnabled: Boolean = false,
         fxMidEnabled: Boolean = false,
