@@ -405,9 +405,16 @@ internal class SchroederReverb(private val sampleRate: Int) {
             // FEEDBACK sweep. Its higher ceiling gives it the longest repeat train.
             1 -> (0.90f * Math.pow(feedbackControl.toDouble(), 1.05).toFloat())
                 .coerceIn(0f, 0.90f)
-            // DUB: controlled, darker repeats; deliberately shorter than LONG.
-            else -> (0.68f * Math.pow(feedbackControl.toDouble(), 0.72).toFloat())
-                .coerceIn(0f, 0.68f)
+            // DUB: RMX-1000-style continuous adaptation of MILD / DEFAULT / WILD.
+            // The three regions remain smooth so the FEEDBACK control never jumps.
+            else -> when {
+                feedbackControl < (1f / 3f) ->
+                    (0.32f * Math.pow((feedbackControl * 3f).toDouble(), 1.05).toFloat())
+                feedbackControl < (2f / 3f) ->
+                    (0.32f + 0.34f * ((feedbackControl - 1f / 3f) * 3f))
+                else ->
+                    (0.66f + 0.20f * ((feedbackControl - 2f / 3f) * 3f))
+            }.coerceIn(0f, 0.86f)
         }
         val tone = delayTonePercent.coerceIn(0, 100) / 100f
         // Shared nominal injection and output calibration across all voicings.
@@ -416,27 +423,31 @@ internal class SchroederReverb(private val sampleRate: Int) {
         val delayToneHz = when (mode) {
             0 -> 15000f + tone * 3000f
             1 -> 8000f + tone * 7500f
-            // Keep the first Dub repeat present; color develops in its feedback.
-            else -> 6200f + tone * 5200f
+            // DUB: keep the first repeat clear; the RMX-style filter colors
+            // the regenerating repeats rather than merely lowering their level.
+            else -> 4200f + tone * 7800f
         }
         val targetModeOutputGain = 1.00f
         val delayToneAlpha = (1f - exp((-2.0 * PI * delayToneHz / sampleRate).toFloat())).coerceIn(0.001f, 1f)
-        // The Dub regeneration is darker than its first repeat, progressively
-        // softening the tail while retaining a clear initial hit.
+        // DUB TONE adapts the RMX filter-width range: narrow/darker at the
+        // bottom of the control, normal through its middle, wide/brighter at top.
+        // The first repeat stays more open than the recirculating feedback.
         val delayFeedbackToneHz = if (mode == 2) {
-            2600f + tone * 3400f
+            1300f + tone * 6500f
         } else {
             delayToneHz
         }
-        val dubHighPassHz = 150f + tone * 210f
+        // Keep subsonic energy out without sacrificing the LOW band selected
+        // by the existing LOW / MID / HIGH Beat FX buttons.
+        val dubHighPassHz = 45f + tone * 35f
         val dubHighPassAlpha = exp((-2.0 * PI * dubHighPassHz / sampleRate).toFloat())
-        // RMX-1000-style spectral focus: low TONE keeps nearly the whole
-        // spectrum; higher TONE progressively removes lows from the echo send.
-        // Darken each Dub regeneration more strongly than the first repeat.
-        val dubFeedbackSoftHz = 2400f + tone * 2400f
+        // RMX-style filter pass-width adaptation. The existing three band
+        // buttons determine which frequency ranges enter this echo; TONE sets
+        // how open the repeated spectrum remains from NARROW to WIDE.
+        val dubFeedbackSoftHz = 1200f + tone * 7200f
         val dubFeedbackSoftAlpha = (1f - exp((-2.0 * PI * dubFeedbackSoftHz / sampleRate).toFloat()))
             .coerceIn(0.001f, 1f)
-        val dubSendHighPassHz = 90f + tone * tone * 560f
+        val dubSendHighPassHz = 45f + tone * 35f
         val dubSendHighPassAlpha = exp((-2.0 * PI * dubSendHighPassHz / sampleRate).toFloat())
         val delayFeedbackToneAlpha = (1f - exp((-2.0 * PI * delayFeedbackToneHz / sampleRate).toFloat()))
             .coerceIn(0.001f, 1f)
