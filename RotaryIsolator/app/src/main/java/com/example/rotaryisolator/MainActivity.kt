@@ -2310,9 +2310,10 @@ class MainActivity : Activity() {
         }
         paintModeButtons()
 
-        // Experimental PARALLEL / INSERT selector is placed inside the DUB ECHO
-        // cell, in the free space above that button. It shares the existing mode
-        // row height, so the ten beat-division keys below keep their original layout.
+        // Experimental PARALLEL / INSERT selector.
+        // Keep the original three mode buttons completely untouched: DUB ECHO
+        // retains its exact original position, width and height. The two small
+        // routing buttons are overlaid in the free strip immediately above it.
         var selectedRoutingMode = 0
         val routingRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -2356,22 +2357,22 @@ class MainActivity : Activity() {
         }
         paintRoutingButtons()
 
-        // Reuse the original DUB ECHO button, stacking the selector directly above it.
-        val dubEchoButton = modeViews[2]
-        modeRow.removeView(dubEchoButton)
-        val dubEchoColumn = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
+        // FrameLayout preserves modeRow and all its children at their original
+        // measured coordinates. Only the selector is drawn above the DUB ECHO cell.
+        val modeOverlay = android.widget.FrameLayout(this)
+        modeOverlay.addView(modeRow, android.widget.FrameLayout.LayoutParams(
+            -1, -1, Gravity.TOP or Gravity.START
+        ))
+        val routingOverlayParams = android.widget.FrameLayout.LayoutParams(
+            dp(108), dp(14), Gravity.TOP or Gravity.END
+        ).apply {
+            rightMargin = dp(3)
+            topMargin = -dp(14)
         }
-        dubEchoColumn.addView(routingRow, LinearLayout.LayoutParams(-1, dp(15)))
-        dubEchoColumn.addView(dubEchoButton, LinearLayout.LayoutParams(-1, 0, 1f).apply {
-            topMargin = dp(2)
+        modeOverlay.addView(routingRow, routingOverlayParams)
+        delayControls.addView(modeOverlay, LinearLayout.LayoutParams(-1, 0, 1.1f).apply {
+            topMargin = dp(3); bottomMargin = dp(3)
         })
-        modeRow.addView(dubEchoColumn, LinearLayout.LayoutParams(0, -1, 1f).apply {
-            leftMargin = dp(3)
-        })
-
-        delayControls.addView(modeRow, LinearLayout.LayoutParams(-1, 0, 1.1f).apply { topMargin = dp(3); bottomMargin = dp(3) })
 
         val divisions = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
