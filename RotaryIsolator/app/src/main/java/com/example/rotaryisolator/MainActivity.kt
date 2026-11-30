@@ -1,6 +1,7 @@
 package com.example.rotaryisolator
 
 // Build 1367: dedicated RMX-style Dub Echo popup and independent input isolators.
+// Build 1377: stable popup state and full-height DELAY controls.
 // Build validation: keep Dub controls separate from the shared Beat FX band buttons.
 
 import android.app.Activity
