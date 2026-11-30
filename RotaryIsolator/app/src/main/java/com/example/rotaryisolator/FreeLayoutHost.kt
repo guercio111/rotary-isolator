@@ -532,6 +532,7 @@ internal class FreeLayoutHost(
     fun setEditMode(enabled: Boolean) {
         if (editMode == enabled) return
         editMode = enabled
+        requestLayout()
         // The editor host must not remain a clickable touch sink after RETURN.
         // With editing disabled, all touch events pass directly to the original controls.
         isClickable = enabled
@@ -557,6 +558,16 @@ internal class FreeLayoutHost(
         view.tag = elementId
         addView(view)
         requestLayout()
+    }
+
+    /** Toggle a named live control without losing its saved Designer geometry. */
+    fun setElementVisibility(elementId: String, visible: Boolean) {
+        val current = placements[elementId] ?: return
+        if (current.visible == visible) return
+        placements[elementId] = current.copy(visible = visible).normalized()
+        requestLayout()
+        invalidate()
+        saveProfile()
     }
 
     fun placementOf(elementId: String): UiElementPlacement? = placements[elementId]
@@ -1328,7 +1339,8 @@ internal class FreeLayoutHost(
             val x = (placement.x * hostWidth).roundToInt().coerceIn(0, (hostWidth - childWidth).coerceAtLeast(0))
             val y = (placement.y * hostHeight).roundToInt().coerceIn(0, (hostHeight - childHeight).coerceAtLeast(0))
             child.layout(x, y, x + childWidth, y + childHeight)
-            child.visibility = if (placement.visible) View.VISIBLE else View.GONE
+            val designerPreview = editMode && id == "element_desc_dub_echo_popup"
+            child.visibility = if (placement.visible || designerPreview) View.VISIBLE else View.GONE
             child.translationZ = placement.zOrder.toFloat()
         }
     }
