@@ -102,15 +102,26 @@ class MainActivity : Activity() {
     @Volatile private var delayDivision = 2 // V10 divisions: 1/16 .. 16 beats; default quarter note
     @Volatile private var delayManualMode = false
     @Volatile private var delayManualTimePercent = 50f
-    private fun manualDelayTimeMs(): Float =
-        if (delayManualTimePercent <= 0f) 30f
-        else 30f * (8000f / 30f).pow(delayManualTimePercent.coerceIn(0f,100f) / 100f)
-    // Map the selected BEAT division onto the TIME dial's logarithmic millisecond scale.
-    // This keeps the inactive dial pointer parked on the same rhythmic value.
-    private fun timePercentForDelayMs(milliseconds: Float): Float =
+    // Manual TIME has an effect-specific range: SHORT stays genuinely short,
+    // while LONG and DUB retain the established wide range. Beat divisions remain
+    // on their original full 1/16..16 scale and are not restricted by this range.
+    private fun manualDelayMaxMs(mode: Int = delayMode): Float = if (mode == 0) 500f else 8000f
+    private fun manualDelayTimeMs(): Float {
+        val maximum = manualDelayMaxMs()
+        return if (delayManualTimePercent <= 0f) 30f
+        else 30f * (maximum / 30f).pow(delayManualTimePercent.coerceIn(0f,100f) / 100f)
+    }
+    // Beat-mode pointer uses the original full scale so even 8- and 16-beat
+    // divisions remain represented accurately when SHORT DELAY is selected.
+    private fun timePercentForBeatDelayMs(milliseconds: Float): Float =
         (ln(milliseconds.coerceAtLeast(30f) / 30f) / ln(8000f / 30f) * 100f).coerceIn(0f,100f)
+    private fun timePercentForManualDelayMs(milliseconds: Float, mode: Int = delayMode): Float {
+        val maximum = manualDelayMaxMs(mode)
+        val bounded = milliseconds.coerceIn(30f, maximum)
+        return (ln(bounded / 30f) / ln(maximum / 30f) * 100f).coerceIn(0f,100f)
+    }
     private fun manualDelayDivisionLabel(): String =
-        String.format(java.util.Locale.US, "%.0f ms", manualDelayTimeMs())
+        String.format(java.util.Locale.US, "%.0f ms", if (delayManualMode) manualDelayTimeMs() else currentFxPeriodMs())
     @Volatile private var delayMode = 2 // 0 SHORT DELAY, 1 LONG DELAY, 2 DUB ECHO
     @Volatile private var selectedBeatFx = 2 // 0 SHORT, 1 LONG, 2 DUB ECHO, 3 REVERB
     @Volatile private var delayMix = 0
@@ -2259,6 +2270,7 @@ class MainActivity : Activity() {
             })
         }
 
+        var delayTimeDial: RotaryControl? = null
         val modeRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
@@ -2284,8 +2296,15 @@ class MainActivity : Activity() {
                 gravity = Gravity.CENTER
                 setPadding(dp(3), 0, dp(3), 0)
                 setOnClickListener {
+                    // Preserve the actual manual delay time when changing voicing,
+                    // then map it into the new effect's own TIME range.
+                    val previousManualTimeMs = if (delayManualMode) manualDelayTimeMs() else 0f
                     selectedBeatFx = index
                     delayMode = index
+                    if (delayManualMode) {
+                        delayManualTimePercent = timePercentForManualDelayMs(previousManualTimeMs, index)
+                        delayTimeDial?.setValueExternally(delayManualTimePercent)
+                    }
                     paintModeButtons()
                     save(); scheduleUpdate()
                 }
@@ -2298,7 +2317,6 @@ class MainActivity : Activity() {
         paintModeButtons()
         delayControls.addView(modeRow, LinearLayout.LayoutParams(-1, 0, 1.1f).apply { topMargin = dp(3); bottomMargin = dp(3) })
 
-        var delayTimeDial: RotaryControl? = null
         val divisions = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
@@ -2367,7 +2385,7 @@ class MainActivity : Activity() {
                     // disable manual TIME and zero its dial before selecting this division.
                     delayManualMode = false
                     // Keep the TIME pointer on the rhythmic value just selected.
-                    delayManualTimePercent = timePercentForDelayMs(fxPeriodMsForDivision(index))
+                    delayManualTimePercent = timePercentForBeatDelayMs(fxPeriodMsForDivision(index))
                     delayTimeDial?.setValueExternally(delayManualTimePercent)
                     // The non-HOLD phase trim is anchored to the MASTER beat.
                     // Do not convert or rescale it when selecting another division;
@@ -2400,7 +2418,7 @@ class MainActivity : Activity() {
                 // on every detent would snap the dial back to the BEAT value and
                 // prevent smooth, cumulative TIME adjustment.
                 if (!delayManualMode) {
-                    delayManualTimePercent = timePercentForDelayMs(currentFxPeriodMs())
+                    delayManualTimePercent = timePercentForManualDelayMs(currentFxPeriodMs())
                     delayTimeDial?.setValueExternally(delayManualTimePercent)
                     delayManualMode = true
                     paintDivisionButtons()
