@@ -40,6 +40,7 @@ private class VisualBoundsFrame(
     // Keep button captions/numbers proportional when the editor stretches the
     // button body independently on the horizontal and vertical axes.
     private val baseTextSizePx = (content as? TextView)?.textSize ?: 0f
+    private val resizeContainer = content.contentDescription?.toString() == "DUB ECHO POPUP"
     private val preserveTextAspectRatio =
         content is TextView && (content is Button || content.isClickable || content.hasOnClickListeners())
 
@@ -74,8 +75,8 @@ private class VisualBoundsFrame(
         // The wrapper represents only the visible selection bounds. Keep the
         // original control at its unmodified dimensions: never scale its canvas,
         // rotary dial, labels, touch target or child hierarchy to fit the wrapper.
-        val contentWidth = if (preserveTextAspectRatio) targetWidth else baseWidth
-        val contentHeight = if (preserveTextAspectRatio) targetHeight else baseHeight
+        val contentWidth = if (preserveTextAspectRatio || resizeContainer) targetWidth else baseWidth
+        val contentHeight = if (preserveTextAspectRatio || resizeContainer) targetHeight else baseHeight
         content.measure(
             MeasureSpec.makeMeasureSpec(contentWidth, MeasureSpec.EXACTLY),
             MeasureSpec.makeMeasureSpec(contentHeight, MeasureSpec.EXACTLY)
@@ -83,6 +84,19 @@ private class VisualBoundsFrame(
     }
 
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+        if (resizeContainer) {
+            // The Dub Echo panel is a real layout container: remeasure its rows
+            // to the Designer frame so shrinking it never leaves oversized dials
+            // spilling outside the MASTER movement area.
+            content.layout(0, 0, width, height)
+            content.pivotX = 0f
+            content.pivotY = 0f
+            content.scaleX = 1f
+            content.scaleY = 1f
+            content.translationX = 0f
+            content.translationY = 0f
+            return
+        }
         if (preserveTextAspectRatio) {
             // Let the actual TextView/Button background and hit target fill the
             // resized frame. Scale its caption with one uniform factor only:
