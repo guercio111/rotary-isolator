@@ -2089,6 +2089,13 @@ class MainActivity : Activity() {
                 autoBpmHasEstimate = false
                 autoBpmNextBeatMs = 0L
                 delayTapIntervals.clear()
+                // A track change starts a new TAP session as well: never let the
+                // first tap on the next record inherit the last tap timestamp.
+                lastDelayTapMs = 0L
+                // Do not carry the previous record's tempo into the new session.
+                // AUTO/LOCK will populate these values again from the fresh track.
+                delayTapBpm = 120f
+                delayBpm = 120f
                 delaySyncOffsetMs = 0f
                 phaseHoldEnabled = BooleanArray(10)
                 phaseHoldPhase = FloatArray(10)
