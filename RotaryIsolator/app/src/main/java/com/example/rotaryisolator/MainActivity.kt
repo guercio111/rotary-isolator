@@ -1,5 +1,7 @@
 package com.example.rotaryisolator
 
+// Build 1367: dedicated RMX-style Dub Echo popup and independent input isolators.
+
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.pm.ActivityInfo
