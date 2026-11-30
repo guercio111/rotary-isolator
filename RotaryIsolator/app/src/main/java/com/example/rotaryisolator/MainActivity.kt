@@ -57,6 +57,7 @@ class MainActivity : Activity() {
             dotPaint.color = Color.rgb(45, 235, 105)
             canvas.drawCircle(masterX, centerY - markerHalfHeight, dp(5).toFloat(), dotPaint)
 
+            // RESTORE: retain the original measured phase marker and SeekBar thumb-follow behavior.
             // Do not draw a false "aligned" yellow marker until Android provides
             // valid monotonic timestamps for both capture and playback streams.
             val phaseErrorMs = currentFxPhaseErrorMs()
