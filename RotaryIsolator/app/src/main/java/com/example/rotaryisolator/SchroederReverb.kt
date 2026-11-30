@@ -394,11 +394,12 @@ internal class SchroederReverb(private val sampleRate: Int) {
         // feedback path is exactly silent: the delay produces one repeat only.
         // Each voicing has its own monotonic response and a bounded maximum,
         // with extra headroom at the upper end for a clearly audible adjustment.
-        // The 52% default remains close to the previous calibration.
+        // FEEDBACK starts at true zero. SHORT uses a gentler early response
+        // so small knob movements are useful, while retaining its restrained cap.
         val feedbackControl = delayFeedbackPercent.coerceIn(0, 90) / 90f
         val modeFeedback = when (mode) {
-            // SHORT: restrained regeneration, but enough range to shape repeat count.
-            0 -> (0.20f * Math.pow(feedbackControl.toDouble(), 1.81).toFloat())
+            // SHORT: restrained regeneration with a more usable lower half of the dial.
+            0 -> (0.20f * Math.pow(feedbackControl.toDouble(), 1.35).toFloat())
                 .coerceIn(0f, 0.20f)
             // LONG: the longest repeat train; gradual response across the dial.
             1 -> (0.86f * Math.pow(feedbackControl.toDouble(), 0.35).toFloat())
@@ -448,7 +449,10 @@ internal class SchroederReverb(private val sampleRate: Int) {
         if (divisionSyncOffsetMs > fxPhasePeriodMs * 0.5f) divisionSyncOffsetMs -= fxPhasePeriodMs
         if (divisionSyncOffsetMs < -fxPhasePeriodMs * 0.5f) divisionSyncOffsetMs += fxPhasePeriodMs
         val requestedDelayMs = if (delayManualMode) {
-            delayManualTimeMs.coerceIn(30f, 8000f)
+            // Manual SHORT DELAY is capped at 500 ms. The shared Beat division
+            // mode deliberately keeps the complete original 1/16..16 range.
+            val manualMaximumMs = if (mode == 0) 500f else 8000f
+            delayManualTimeMs.coerceIn(30f, manualMaximumMs)
         } else {
             beatPeriodMs * beatFraction + divisionSyncOffsetMs
         }
