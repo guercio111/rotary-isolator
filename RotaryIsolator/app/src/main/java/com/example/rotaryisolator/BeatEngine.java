@@ -65,6 +65,11 @@ public final class BeatEngine {
     }
     public synchronized float getDetectedBpm() { return detectedBpm; }
     public synchronized float getConfidence() { return confidence; }
+    // AUTO phase must wait until the tempo candidate has remained consistent
+    // across several analysis windows, not just reached a momentary confidence peak.
+    public synchronized boolean isTempoStable() {
+        return candidateStreak >= 8 && confidence >= 0.45f;
+    }
     public synchronized float getClockBpm() {
         return effectiveClockBpm(clockFrozen && lockedBpm > 0f ? lockedBpm : detectedBpm);
     }
@@ -81,39 +86,65 @@ public final class BeatEngine {
         if (periodMs <= 0.0 || ringCount < 3) return false;
 
         int periodFrames = Math.max(2, (int)Math.round(periodMs / HOP_MS));
-        // To compare every phase across a full beat, retain at least two
-        // earlier repetitions in addition to the candidate's current cycle.
+        // Compare up to four repetitions. At least three are required so one
+        // fill or syncopated accent cannot decide the phase by itself.
         int cycles = Math.min(4, (ringCount - periodFrames - 3) / periodFrames);
-        // Require at least three repeated beat intervals before choosing a phase.
-        // Two cycles can be dominated by a fill or a syncopated accent.
         if (cycles < 3) return false;
 
+        double[] phaseScores = new double[periodFrames + 1];
         int bestAge = -1;
         double bestScore = Double.NEGATIVE_INFINITY;
-        // Test every possible phase within one beat. For each candidate,
-        // accumulate the strongest nearby onset over the previous cycles.
+
+        // A centered weighted neighborhood avoids the broad plateaus created
+        // by taking a flat maximum across +/-2 frames.
         for (int age = 1; age <= periodFrames; age++) {
             double score = 0.0;
             for (int beat = 0; beat < cycles; beat++) {
                 int targetAge = age + beat * periodFrames;
-                float localPeak = 0f;
-                for (int delta = -2; delta <= 2; delta++) {
-                    int sampleAge = targetAge + delta;
-                    if (sampleAge >= 1 && sampleAge < ringCount - 1) {
-                        localPeak = Math.max(localPeak, atFromNewest(sampleAge));
-                    }
+                double local = 0.50 * atFromNewest(targetAge);
+                double weight = 0.50;
+                if (targetAge - 1 >= 1) {
+                    local += 0.20 * atFromNewest(targetAge - 1);
+                    weight += 0.20;
                 }
-                score += localPeak;
+                if (targetAge + 1 < ringCount - 1) {
+                    local += 0.20 * atFromNewest(targetAge + 1);
+                    weight += 0.20;
+                }
+                if (targetAge - 2 >= 1) {
+                    local += 0.05 * atFromNewest(targetAge - 2);
+                    weight += 0.05;
+                }
+                if (targetAge + 2 < ringCount - 1) {
+                    local += 0.05 * atFromNewest(targetAge + 2);
+                    weight += 0.05;
+                }
+                score += local / weight;
             }
             score /= cycles;
+            phaseScores[age] = score;
             if (score > bestScore) {
                 bestScore = score;
                 bestAge = age;
             }
         }
 
-        if (bestAge < 0 || bestScore <= 0f) return false;
-        phaseMs = nowMs - Math.round(bestAge * HOP_MS);
+        if (bestAge < 0 || bestScore <= 0.0) return false;
+
+        // Parabolic interpolation estimates the onset between 5.33 ms frames.
+        int leftAge = bestAge == 1 ? periodFrames : bestAge - 1;
+        int rightAge = bestAge == periodFrames ? 1 : bestAge + 1;
+        double left = phaseScores[leftAge];
+        double center = phaseScores[bestAge];
+        double right = phaseScores[rightAge];
+        double denominator = left - 2.0 * center + right;
+        double fraction = 0.0;
+        if (Math.abs(denominator) > 1.0e-9) {
+            fraction = 0.5 * (left - right) / denominator;
+            fraction = Math.max(-0.5, Math.min(0.5, fraction));
+        }
+        double phaseAge = bestAge + fraction;
+        phaseMs = nowMs - Math.round(phaseAge * HOP_MS);
         locked = true;
         return true;
     }
