@@ -2527,7 +2527,11 @@ class MainActivity : Activity() {
         )
         val dubFeedbackDial = RotaryControl(
             this, "FEEDBACK", delayFeedbackPercent.toFloat(), 0f, 90f, colorDelay,
-            { value -> delayFeedbackPercent = value.roundToInt().coerceIn(0,90); scheduleUpdate() },
+            { value ->
+                delayFeedbackPercent = value.roundToInt().coerceIn(0,90)
+                delayFeedbackDial.setValueExternally(delayFeedbackPercent.toFloat())
+                scheduleUpdate()
+            },
             { "${delayFeedbackPercent}%" }, onEnd = { save() }, titleInside = false, spaciousText = true,
             wheelMultiplier = { if (mouseWheelAdjustOn) mouseWheelSensitivity else 1f }
         )
@@ -2539,7 +2543,11 @@ class MainActivity : Activity() {
         )
         val dubFilterDial = RotaryControl(
             this, "FILTER", delayTonePercent.toFloat(), 0f, 100f, colorDelay,
-            { value -> delayTonePercent = value.roundToInt().coerceIn(0,100); scheduleUpdate() },
+            { value ->
+                delayTonePercent = value.roundToInt().coerceIn(0,100)
+                delayToneDial.setValueExternally(delayTonePercent.toFloat())
+                scheduleUpdate()
+            },
             { "${delayTonePercent}%" }, onEnd = { save() }, titleInside = false, spaciousText = true,
             wheelMultiplier = { if (mouseWheelAdjustOn) mouseWheelSensitivity else 1f }
         )
@@ -2589,6 +2597,27 @@ class MainActivity : Activity() {
             clipChildren = false
             clipToPadding = false
         }
+        // Shared popup view: in landscape it overlays the right-hand MASTER strip;
+        // in portrait it overlays the dedicated MASTER section in the middle row.
+        val dubPopup = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(3), dp(3), dp(3), dp(3))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = dp(5).toFloat()
+                setColor(Color.rgb(28, 33, 41))
+                setStroke(dp(1), colorDelay)
+            }
+            visibility = View.GONE
+        }
+        dubPopup.addView(sectionLabel("DUB ECHO", 11f, titleTint(colorDelay)), LinearLayout.LayoutParams(-1, dp(18)))
+        fun dubDialRow(vararg dials: View): LinearLayout = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            dials.forEach { dial -> addView(dial, LinearLayout.LayoutParams(0, -1, 1f)) }
+        }
+        dubPopup.addView(dubDialRow(dubLowDial, dubMidDial, dubHighDial), LinearLayout.LayoutParams(-1, 0, 1f))
+        dubPopup.addView(dubDialRow(dubFeedbackDial, dubBalanceDial, dubFilterDial), LinearLayout.LayoutParams(-1, 0, 1f))
         if (!phonePortrait && wideLayout) {
             delaySection.setPadding(0, dp(4), 0, 0)
             delaySection.addView(delayHeader, LinearLayout.LayoutParams(-1, dp(32)))
@@ -2665,25 +2694,6 @@ class MainActivity : Activity() {
                 leftMargin = dp(8)
                 rightMargin = dp(8)
             })
-            val dubPopup = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER
-                setPadding(dp(3), dp(3), dp(3), dp(3))
-                background = android.graphics.drawable.GradientDrawable().apply {
-                    cornerRadius = dp(5).toFloat()
-                    setColor(Color.rgb(28, 33, 41))
-                    setStroke(dp(1), colorDelay)
-                }
-                visibility = View.GONE
-            }
-            dubPopup.addView(sectionLabel("DUB ECHO", 11f, titleTint(colorDelay)), LinearLayout.LayoutParams(-1, dp(18)))
-            fun dubDialRow(vararg dials: View): LinearLayout = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER
-                dials.forEach { dial -> addView(dial, LinearLayout.LayoutParams(0, -1, 1f)) }
-            }
-            dubPopup.addView(dubDialRow(dubLowDial, dubMidDial, dubHighDial), LinearLayout.LayoutParams(-1, 0, 1f))
-            dubPopup.addView(dubDialRow(dubFeedbackDial, dubBalanceDial, dubFilterDial), LinearLayout.LayoutParams(-1, 0, 1f))
             val masterOverlay = FrameLayout(this).apply {
                 clipChildren = false
                 clipToPadding = false
@@ -2697,6 +2707,8 @@ class MainActivity : Activity() {
                 frequencyRow.visibility = if (dubSelected) View.GONE else View.VISIBLE
                 delayFeedbackDial.visibility = if (dubSelected) View.GONE else View.VISIBLE
                 delayToneDial.visibility = if (dubSelected) View.GONE else View.VISIBLE
+                dubFeedbackDial.setValueExternally(delayFeedbackPercent.toFloat())
+                dubFilterDial.setValueExternally(delayTonePercent.toFloat())
             }
             refreshDubPopup?.invoke()
             effectsBody.addView(masterOverlay,LinearLayout.LayoutParams(0,-1,0.20f))
@@ -2714,6 +2726,38 @@ class MainActivity : Activity() {
                 rightMargin = dp(5)
             })
             effectsBody.addView(delayColumn,LinearLayout.LayoutParams(0,-1,if(!phonePortrait && !wideLayout)0.63f else 0.57f))
+            val portraitMasterSection = sections["GAIN"]
+            if (portraitMasterSection != null && portraitMasterSection.childCount >= 2) {
+                val masterTitle = portraitMasterSection.getChildAt(0)
+                val masterTitleParams = masterTitle.layoutParams as LinearLayout.LayoutParams
+                val masterControls = portraitMasterSection.getChildAt(1)
+                val masterControlsParams = masterControls.layoutParams as LinearLayout.LayoutParams
+                portraitMasterSection.removeAllViews()
+                val originalMasterContent = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.TOP
+                    addView(masterTitle, masterTitleParams)
+                    addView(masterControls, masterControlsParams)
+                }
+                val masterOverlay = FrameLayout(this).apply {
+                    clipChildren = false
+                    clipToPadding = false
+                    addView(originalMasterContent, FrameLayout.LayoutParams(-1, -1))
+                    addView(dubPopup, FrameLayout.LayoutParams(-1, -1))
+                }
+                portraitMasterSection.addView(masterOverlay, LinearLayout.LayoutParams(-1, -1))
+                refreshDubPopup = {
+                    val dubSelected = delayMode == 2
+                    originalMasterContent.visibility = if (dubSelected) View.INVISIBLE else View.VISIBLE
+                    dubPopup.visibility = if (dubSelected) View.VISIBLE else View.GONE
+                    frequencyRow.visibility = if (dubSelected) View.GONE else View.VISIBLE
+                    delayFeedbackDial.visibility = if (dubSelected) View.GONE else View.VISIBLE
+                    delayToneDial.visibility = if (dubSelected) View.GONE else View.VISIBLE
+                    dubFeedbackDial.setValueExternally(delayFeedbackPercent.toFloat())
+                    dubFilterDial.setValueExternally(delayTonePercent.toFloat())
+                }
+                refreshDubPopup?.invoke()
+            }
         }
         panel.addView(effectsBody,LinearLayout.LayoutParams(-1,0,1f))
 
