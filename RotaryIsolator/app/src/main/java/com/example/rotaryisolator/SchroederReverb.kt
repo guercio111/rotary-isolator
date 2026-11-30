@@ -390,21 +390,22 @@ internal class SchroederReverb(private val sampleRate: Int) {
             delayResetFadeInRemaining = 0
         }
         activeDelayMode = mode
-        // FEEDBACK is a true continuous regeneration control: zero means no
-        // recirculation, while each effect retains its own maximum character.
-        // The curves are calibrated to preserve the previous sound at the
-        // established 52% default, avoiding a sudden change at normal settings.
+        // FEEDBACK is continuous and independent from TIME. At zero the
+        // feedback path is exactly silent: the delay produces one repeat only.
+        // Each voicing has its own monotonic response and a bounded maximum,
+        // with extra headroom at the upper end for a clearly audible adjustment.
+        // The 52% default remains close to the previous calibration.
         val feedbackControl = delayFeedbackPercent.coerceIn(0, 90) / 90f
         val modeFeedback = when (mode) {
-            // SHORT: restrained repeats; zero feedback now gives one repeat only.
-            0 -> (0.12f * Math.pow(feedbackControl.toDouble(), 0.851).toFloat())
-                .coerceIn(0f, 0.12f)
-            // LONG: longer repeat train, with a wider continuous usable range.
-            1 -> (0.82f * Math.pow(feedbackControl.toDouble(), 0.318).toFloat())
-                .coerceIn(0f, 0.82f)
-            // DUB: colored regeneration with a separate response curve.
-            else -> (0.66f * Math.pow(feedbackControl.toDouble(), 0.421).toFloat())
-                .coerceIn(0f, 0.66f)
+            // SHORT: restrained regeneration, but enough range to shape repeat count.
+            0 -> (0.20f * Math.pow(feedbackControl.toDouble(), 1.81).toFloat())
+                .coerceIn(0f, 0.20f)
+            // LONG: the longest repeat train; gradual response across the dial.
+            1 -> (0.86f * Math.pow(feedbackControl.toDouble(), 0.35).toFloat())
+                .coerceIn(0f, 0.86f)
+            // DUB: distinct, colored regeneration, below LONG's maximum.
+            else -> (0.72f * Math.pow(feedbackControl.toDouble(), 0.52).toFloat())
+                .coerceIn(0f, 0.72f)
         }
         val tone = delayTonePercent.coerceIn(0, 100) / 100f
         // Shared nominal injection and output calibration across all voicings.
