@@ -2693,6 +2693,7 @@ class MainActivity : Activity() {
                 val dubSelected = delayMode == 2
                 masterColumn.visibility = if (dubSelected) View.INVISIBLE else View.VISIBLE
                 dubPopup.visibility = if (dubSelected) View.VISIBLE else View.GONE
+                frequencyRow.visibility = if (dubSelected) View.GONE else View.VISIBLE
                 delayFeedbackDial.visibility = if (dubSelected) View.GONE else View.VISIBLE
                 delayToneDial.visibility = if (dubSelected) View.GONE else View.VISIBLE
             }
