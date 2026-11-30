@@ -248,7 +248,7 @@ class MainActivity : Activity() {
         val halfRange = (period * 0.5f).coerceAtLeast(1f)
         fxPhaseSeek?.let { seek ->
             if (!seek.isPressed) {
-                seek.progress = (100f - error / halfRange * 100f).roundToInt().coerceIn(0, 200)
+                seek.progress = (200f - error / halfRange * 200f).roundToInt().coerceIn(0, 400)
                 seek.invalidate()
             }
         }
@@ -1889,7 +1889,7 @@ class MainActivity : Activity() {
             }
         }
         var bpmFineSeek: SeekBar? = null
-        var phaseJogLastProgress = 100
+        var phaseJogLastProgress = 200
         var phaseJogSeek: PhaseMarkerSeekBar? = null
         fun paintClockButton(button: TextView, active: Boolean) {
             button.background = android.graphics.drawable.GradientDrawable().apply {
@@ -1942,9 +1942,9 @@ class MainActivity : Activity() {
                         autoPhaseSynced = true
                         delayBpm = validatedBeatEngine.getClockBpm().coerceIn(60f,180f)
                         // Center only the jog control; preserve the normalized FX phase trim.
-                        phaseJogLastProgress = 100
+                        phaseJogLastProgress = 200
                         fxPhaseSeek?.let { seek ->
-                            android.animation.ValueAnimator.ofInt(seek.progress, 100).apply {
+                            android.animation.ValueAnimator.ofInt(seek.progress, 200).apply {
                                 duration = 180L
                                 addUpdateListener { animation -> seek.progress = animation.animatedValue as Int }
                                 start()
@@ -1989,9 +1989,9 @@ class MainActivity : Activity() {
             if (corrected < -halfRange) corrected += fullRange
             setCurrentFxPhaseOffsetMs(corrected)
             fxBpmLastBeatIndex = Long.MIN_VALUE
-            phaseJogLastProgress = 100
+            phaseJogLastProgress = 200
             fxPhaseSeek?.let { seek ->
-                android.animation.ValueAnimator.ofInt(seek.progress, 100).apply {
+                android.animation.ValueAnimator.ofInt(seek.progress, 200).apply {
                     duration = 180L
                     addUpdateListener { animation -> seek.progress = animation.animatedValue as Int }
                     start()
@@ -2065,7 +2065,7 @@ class MainActivity : Activity() {
                     autoBpmNextBeatMs = phase + period.toLong()
                     bpmLastBeatIndex = Long.MIN_VALUE
                     fxBpmLastBeatIndex = Long.MIN_VALUE
-                    phaseJogLastProgress = 100
+                    phaseJogLastProgress = 200
                     syncFxPhaseSeekToMeasuredPhase()
                     refreshFxPhaseUi()
                     scheduleUpdate()
@@ -2108,8 +2108,8 @@ class MainActivity : Activity() {
                 fxPhaseOffsetBeatFraction = 0f
                 fxBpmLastBeatIndex = Long.MIN_VALUE
                 refreshFxPhaseUi()
-                fxPhaseSeek?.progress = 100
-                phaseJogLastProgress = 100
+                fxPhaseSeek?.progress = 200
+                phaseJogLastProgress = 200
                 fxPhaseSeek?.invalidate()
                 val resetPhase = validatedBeatEngine.getPhaseMs()
                 autoPhaseSynced = resetSynced && resetPhase > 0L
@@ -2219,9 +2219,9 @@ class MainActivity : Activity() {
         fxPhaseCaption = fxPhaseTitle
         refreshFxPhaseUi()
         phaseJogSeek = PhaseMarkerSeekBar().apply {
-            max = 200
+            max = 400
             contentDescription = "Allineamento fase: riferimento MASTER verde e riferimento FX giallo"
-            progress = 100
+            progress = 200
             setPadding(0, 0, 0, 0)
             splitTrack = false
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
@@ -2237,7 +2237,7 @@ class MainActivity : Activity() {
                         // The thumb is spring-centred: centre-to-edge spans half an FX beat.
                         // Full travel therefore spans one complete selected FX period,
                         // matching the phase-marker mapping and the arrow adjustment range.
-                        val stepMs = -delta * fxPeriodMs / 200f
+                        val stepMs = -delta * fxPeriodMs / 400f
                         adjustCurrentFxPhaseOffsetMs(stepMs)
                         refreshFxPhaseUi()
                         bar?.invalidate()
@@ -2246,18 +2246,18 @@ class MainActivity : Activity() {
                     }
                 }
                 override fun onStartTrackingTouch(bar: SeekBar?) {
-                    phaseJogLastProgress = bar?.progress ?: 100
+                    phaseJogLastProgress = bar?.progress ?: 200
                 }
                 override fun onStopTrackingTouch(bar: SeekBar?) {
                     val seek = bar ?: return
-                    android.animation.ValueAnimator.ofInt(seek.progress, 100).apply {
+                    android.animation.ValueAnimator.ofInt(seek.progress, 200).apply {
                         duration = 170L
                         addUpdateListener { animation ->
                             seek.progress = animation.animatedValue as Int
                         }
                         start()
                     }
-                    phaseJogLastProgress = 100
+                    phaseJogLastProgress = 200
                 }
             })
         }
@@ -2394,8 +2394,8 @@ class MainActivity : Activity() {
                     // only the DSP's modulo for the new FX cycle changes.
                     // A division with HOLD enabled keeps its own independent snapshot.
                     delayDivision = index
-                    phaseJogLastProgress = 100
-                    fxPhaseSeek?.progress = 100
+                    phaseJogLastProgress = 200
+                    fxPhaseSeek?.progress = 200
                     fxPhaseSeek?.invalidate()
                     fxPhaseSeek?.invalidate()
                     refreshFxPhaseUi()
