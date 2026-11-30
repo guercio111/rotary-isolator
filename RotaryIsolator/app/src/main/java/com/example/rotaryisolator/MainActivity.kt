@@ -3660,3 +3660,5 @@ private class RotaryControl(
 
 // Experimental master compressor prototype.: Android DynamicsProcessing MBC.
 
+
+// Build trigger: include the complete AUTO phase-acquisition and reset patch.
