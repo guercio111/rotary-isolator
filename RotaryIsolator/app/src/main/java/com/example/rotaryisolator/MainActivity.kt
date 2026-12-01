@@ -155,10 +155,6 @@ class MainActivity : Activity() {
     // Smoothed phase delay currently applied inside the DSP, not merely requested by the UI.
     @Volatile private var fxAppliedPhaseDelayMs = 0f
     private fun fxPeriodMsForDivision(index: Int): Float {
-        // While AUTO/LOCK is active, every division uses the same Ableton Link
-        // timeline as the FX beat lamp and DSP. Keep the 1447 formula as fallback.
-        val linkPeriod = LinkClock.periodMs(index)
-        if (linkPeriod.isFinite() && linkPeriod > 0f) return linkPeriod
         val fraction = floatArrayOf(1f / 16f, 1f / 8f, 1f / 4f, 1f / 2f, 3f / 4f, 1f, 2f, 4f, 8f, 16f)[index.coerceIn(0, 9)]
         return (60000f / delayBpm.coerceIn(60f, 180f) * fraction).coerceAtLeast(1f)
     }
@@ -1420,7 +1416,6 @@ class MainActivity : Activity() {
         bpmLastBeatIndex = Long.MIN_VALUE
         bpmUiLastUpdate = 0L
         validatedBeatEngine.reset()
-        LinkClock.deactivate()
         autoPhaseSynced = false
         delaySyncOffsetMs = 0f
         delayClockLocked = false
@@ -1475,19 +1470,6 @@ class MainActivity : Activity() {
             phase = validatedBeatEngine.getPhaseMs()
             period = validatedBeatEngine.getPeriodMs()
         }
-        if (detected > 0f && period > 0.0 && phase > 0L &&
-            (delayClockLocked || autoBpmEnabled)) {
-            val clock = validatedBeatEngine.getClockBpm()
-            if (clock > 0f) {
-                delayBpm = clock.coerceIn(60f,180f)
-                if (autoBpmEnabled && !delayClockLocked) {
-                    delayTapBpm = detected.coerceIn(60f,180f)
-                }
-            }
-            LinkClock.update(delayBpm, phase, android.os.SystemClock.elapsedRealtimeNanos())
-        } else {
-            LinkClock.deactivate()
-        }
         if (detected > 0f && period > 0.0 && phase > 0L) {
             val beatIndex = kotlin.math.floor((nowMs - phase).toDouble() / period).toLong()
             if (bpmLastBeatIndex != Long.MIN_VALUE && beatIndex > bpmLastBeatIndex) {
@@ -1509,9 +1491,7 @@ class MainActivity : Activity() {
                 currentFxPhaseOffsetMs()
             }
             val fxPhase = phase + fxPhaseDelay.roundToLong()
-            val linkNowNs = android.os.SystemClock.elapsedRealtimeNanos()
-            val fxBeatIndex = LinkClock.beatIndexAt(linkNowNs, fxPhaseDelay.toDouble())
-                ?: kotlin.math.floor((nowMs - fxPhase).toDouble() / fxPeriodMs).toLong()
+            val fxBeatIndex = kotlin.math.floor((nowMs - fxPhase).toDouble() / fxPeriodMs).toLong()
             if (fxBpmLastBeatIndex != Long.MIN_VALUE && fxBeatIndex > fxBpmLastBeatIndex) {
                 handler.post {
                     fxBpmBeat?.setTextColor(Color.rgb(255,205,0))
@@ -1520,6 +1500,18 @@ class MainActivity : Activity() {
             }
             fxBpmLastBeatIndex = fxBeatIndex
             autoBpmNextBeatMs = phase + ((beatIndex + 1).coerceAtLeast(0) * period).toLong()
+            // LOCK owns the tempo supplied to every beat effect. The analyser
+            // may keep observing the track, but it must never retune the locked
+            // delay clock or move its phase while effects/divisions are changed.
+            if (delayClockLocked || autoBpmEnabled) {
+                val clock = validatedBeatEngine.getClockBpm()
+                if (clock > 0f) {
+                    delayBpm = clock.coerceIn(60f,180f)
+                    if (autoBpmEnabled && !delayClockLocked) {
+                        delayTapBpm = detected.coerceIn(60f,180f)
+                    }
+                }
+            }
             // The lower FX BPM readout is fed by this exact same detector.
             handler.post {
                 bpmUiLabel?.text = String.format(java.util.Locale.US, "%.1f", detected)
@@ -1871,7 +1863,6 @@ class MainActivity : Activity() {
             }
             setOnClickListener {
                 autoBpmEnabled = false
-                if (!delayClockLocked) LinkClock.deactivate()
                 paintAutoBpmButton()
                 delayBpm = registerDelayTap()
                 bpmLabel.text = String.format(java.util.Locale.US, "%.1f", delayBpm)
@@ -1906,7 +1897,6 @@ class MainActivity : Activity() {
                     autoPhaseSynced = false
                 } else {
                     autoPhaseSynced = false
-                    if (!delayClockLocked) LinkClock.deactivate()
                 }
                 text = if (autoBpmEnabled) "AUTO ON" else "AUTO"
                 paintClockButton(this, autoBpmEnabled)
@@ -1936,8 +1926,6 @@ class MainActivity : Activity() {
                         // its current phase position; never snap it to MASTER green.
                         syncFxPhaseSeekToMeasuredPhase()
                         phaseJogLastProgress = fxPhaseSeek?.progress ?: phaseJogLastProgress
-                    } else if (!autoBpmEnabled) {
-                        LinkClock.deactivate()
                     }
                     text = if (delayClockLocked) "LOCK ON" else "LOCK"
                     paintClockButton(this, delayClockLocked)
@@ -2980,8 +2968,7 @@ class MainActivity : Activity() {
                                 fxLowEnabled, fxMidEnabled, fxHighEnabled,
                                 reverbLowEnabled, reverbMidEnabled, reverbHighEnabled,
                                 reverbFeedbackPercent, 50, reverbColorPercent,
-                                delaySyncOffsetMs, currentFxPhaseOffsetMs(), reverbBeatPercent,
-                                LinkClock.periodMs(delayDivision)
+                                delaySyncOffsetMs, currentFxPhaseOffsetMs(), reverbBeatPercent
                             )
                             fxAppliedPhaseDelayMs = processor.getFxPhaseDelayMs()
                             var written = 0
