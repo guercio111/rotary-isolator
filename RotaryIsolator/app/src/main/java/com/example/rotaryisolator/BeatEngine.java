@@ -85,10 +85,16 @@ public final class BeatEngine {
     public synchronized boolean sync(long nowMs) {
         if (periodMs <= 0.0 || ringCount < 3) return false;
 
-        int periodFrames = Math.max(2, (int)Math.round(periodMs / HOP_MS));
+        // Keep the master beat period fractional instead of rounding it to a
+        // whole FFT hop. A 5.33 ms rounding error otherwise accumulates across
+        // repetitions and weakens phase acquisition, especially at the edges
+        // of the tempo range.
+        double periodFramesExact = periodMs / HOP_MS;
+        int periodFrames = Math.max(2, (int)Math.round(periodFramesExact));
         // Compare up to four repetitions. At least three are required so one
         // fill or syncopated accent cannot decide the phase by itself.
-        int cycles = Math.min(4, (ringCount - periodFrames - 3) / periodFrames);
+        int cycles = Math.min(4, (int)Math.floor(
+                (ringCount - periodFramesExact - 3.0) / periodFramesExact));
         if (cycles < 3) return false;
 
         double[] phaseScores = new double[periodFrames + 1];
@@ -100,23 +106,23 @@ public final class BeatEngine {
         for (int age = 1; age <= periodFrames; age++) {
             double score = 0.0;
             for (int beat = 0; beat < cycles; beat++) {
-                int targetAge = age + beat * periodFrames;
-                double local = 0.50 * atFromNewest(targetAge);
+                double targetAge = age + beat * periodFramesExact;
+                double local = 0.50 * atFromNewestInterpolated(targetAge);
                 double weight = 0.50;
-                if (targetAge - 1 >= 1) {
-                    local += 0.20 * atFromNewest(targetAge - 1);
+                if (targetAge - 1.0 >= 1.0) {
+                    local += 0.20 * atFromNewestInterpolated(targetAge - 1.0);
                     weight += 0.20;
                 }
-                if (targetAge + 1 < ringCount - 1) {
-                    local += 0.20 * atFromNewest(targetAge + 1);
+                if (targetAge + 1.0 < ringCount - 1) {
+                    local += 0.20 * atFromNewestInterpolated(targetAge + 1.0);
                     weight += 0.20;
                 }
-                if (targetAge - 2 >= 1) {
-                    local += 0.05 * atFromNewest(targetAge - 2);
+                if (targetAge - 2.0 >= 1.0) {
+                    local += 0.05 * atFromNewestInterpolated(targetAge - 2.0);
                     weight += 0.05;
                 }
-                if (targetAge + 2 < ringCount - 1) {
-                    local += 0.05 * atFromNewest(targetAge + 2);
+                if (targetAge + 2.0 < ringCount - 1) {
+                    local += 0.05 * atFromNewestInterpolated(targetAge + 2.0);
                     weight += 0.05;
                 }
                 score += local / weight;
@@ -279,6 +285,7 @@ public final class BeatEngine {
         for (int i = 0; i < window; i++) mean += atFromNewest(i);
         mean /= window;
         double[] scores = new double[maxLag + 1];
+        double[] tempoScores = new double[maxLag + 1];
         for (int lag = minLag / 2; lag <= maxLag; lag++) {
             double xy = 0.0, xx = 0.0, yy = 0.0;
             for (int i = 0; i < window; i++) {
@@ -305,6 +312,7 @@ public final class BeatEngine {
             float bpm = 60000f / (lag * HOP_MS);
             // Very gentle DJ-tempo prior, never enough to override real evidence.
             score += 0.025 * Math.exp(-Math.abs(bpm - 120.0) / 45.0);
+            tempoScores[lag] = score;
             if (score > bestScore) { bestScore = score; chosenLag = lag; }
         }
 
@@ -315,7 +323,21 @@ public final class BeatEngine {
             return;
         }
 
-        float rawBpm = 60000f / (chosenLag * HOP_MS);
+        // Parabolic interpolation around the autocorrelation peak estimates
+        // a fractional FFT hop. This removes integer-lag BPM quantization, whose
+        // timing error grows into a larger offset on long beat divisions.
+        double fractionalLag = chosenLag;
+        if (chosenLag > minLag && chosenLag < maxLag) {
+            double left = tempoScores[chosenLag - 1];
+            double center = tempoScores[chosenLag];
+            double right = tempoScores[chosenLag + 1];
+            double denominator = left - 2.0 * center + right;
+            if (left > 0.0 && right > 0.0 && denominator < -1.0e-9) {
+                double offset = 0.5 * (left - right) / denominator;
+                fractionalLag += Math.max(-0.5, Math.min(0.5, offset));
+            }
+        }
+        float rawBpm = (float)(60000.0 / (fractionalLag * HOP_MS));
         float quality = (float)Math.max(0.0, Math.min(1.0,
                 (scores[chosenLag] - 0.05) / 0.42));
 
@@ -369,5 +391,14 @@ public final class BeatEngine {
         int index = ringWrite - 1 - age;
         while (index < 0) index += RING_SIZE;
         return novelty[index];
+    }
+
+    /** Linear interpolation keeps multi-beat phase scoring on the fractional-hop clock. */
+    private double atFromNewestInterpolated(double age) {
+        double boundedAge = Math.max(0.0, Math.min(ringCount - 1.0, age));
+        int lower = (int)Math.floor(boundedAge);
+        int upper = Math.min(ringCount - 1, lower + 1);
+        double fraction = boundedAge - lower;
+        return atFromNewest(lower) * (1.0 - fraction) + atFromNewest(upper) * fraction;
     }
 }
