@@ -204,9 +204,8 @@ internal class SchroederReverb(private val sampleRate: Int) {
     private var delayTargetCandidateSamples = sampleRate * 0.5f
     private var delayTargetStableSamples = 0
     private val delayTargetStabilitySamples = (sampleRate * 0.075f).toInt().coerceAtLeast(1)
-    // The short subdivisions need a quicker target-settle window. Longer divisions
-    // retain the established 75 ms window exactly.
-    private val delayTargetStabilitySamples = (sampleRate * 0.075f).toInt().coerceAtLeast(1)
+    // The short subdivisions use a quicker target-settle window; longer
+    // divisions continue to use delayTargetStabilitySamples unchanged.
     // Smooth mode/feedback/tone changes so coefficient jumps cannot excite the loop.
     private var smoothedDelayFeedback = 0f
     private var smoothedDelayInputGain = 0.68f
