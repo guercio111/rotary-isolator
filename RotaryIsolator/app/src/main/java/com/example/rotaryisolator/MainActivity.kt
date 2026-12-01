@@ -202,40 +202,27 @@ class MainActivity : Activity() {
         if (error < -period * 0.5f) error += period
         return error
     }
-    // The yellow marker and its SeekBar thumb show the correction being applied,
-    // not the residual error after latency compensation. Showing the residual
-    // made the marker sit at centre for every division because AUTO compensation
-    // intentionally cancels the measured route latency. Keep the true residual
-    // separate for ALIGN and diagnostics.
+    // The yellow dot is the fixed correction target calculated from the
+    // measured route latency. It must not move when ALIGN changes the jog.
+    // The SeekBar thumb represents the currently applied/requested FX trim.
     private fun currentFxPhaseMarkerMs(): Float {
-        if (!fxOutputLatencyMs.isFinite()) return Float.NaN
+        val latency = fxOutputLatencyMs
+        if (!latency.isFinite()) return Float.NaN
         val period = currentFxPeriodMs().coerceAtLeast(1f)
-        return wrapFxPhaseOffsetMs(currentFxPhaseOffsetMs() + delaySyncOffsetMs, period)
+        return wrapFxPhaseOffsetMs(-latency - delaySyncOffsetMs, period)
     }
     private fun syncFxPhaseSeekToMeasuredPhase() {
-        // Prefer the measured capture-to-playback phase whenever Android has
-        // supplied valid monotonic timestamps. If that measurement is not yet
-        // available, still move the jog handle from the requested FX trim so
-        // the arrow controls never appear frozen while the DSP is responding.
-        // The phase marker/caption continue to use currentFxPhaseErrorMs(),
-        // which deliberately remains unavailable until a real measurement exists.
-        val measuredError = currentFxPhaseMarkerMs()
+        // Track the current jog/FX trim with the hand. The yellow target dot is
+        // deliberately independent and stays fixed while the user drags the hand.
         val period = currentFxPeriodMs().coerceAtLeast(1f)
-        val error = if (measuredError.isFinite()) {
-            measuredError
-        } else {
-            var requestedError = (currentFxPhaseOffsetMs() + delaySyncOffsetMs) % period
-            if (requestedError > period * 0.5f) requestedError -= period
-            if (requestedError < -period * 0.5f) requestedError += period
-            requestedError
-        }
-        if (!error.isFinite()) return
+        var handOffset = (currentFxPhaseOffsetMs() + delaySyncOffsetMs) % period
+        if (handOffset > period * 0.5f) handOffset -= period
+        if (handOffset < -period * 0.5f) handOffset += period
+        if (!handOffset.isFinite()) return
         val halfRange = (period * 0.5f).coerceAtLeast(1f)
         fxPhaseSeek?.let { seek ->
             if (!seek.isPressed) {
-                // Keep the yellow hand exactly on the yellow phase marker.
-                // The marker and thumb share the same signed phase-to-track mapping.
-                seek.progress = (200f - error / halfRange * 200f).roundToInt().coerceIn(0, 400)
+                seek.progress = (200f - handOffset / halfRange * 200f).roundToInt().coerceIn(0, 400)
                 seek.invalidate()
             }
         }
@@ -243,9 +230,9 @@ class MainActivity : Activity() {
     private fun refreshFxPhaseUi() {
         val error = currentFxPhaseMarkerMs()
         fxPhaseCaption?.text = if (error.isFinite()) {
-            String.format(java.util.Locale.US, "MASTER VERDE  •  FX GIALLO  •  COMPENSAZIONE %+.0f ms", error)
+            String.format(java.util.Locale.US, "TARGET FX %+.0f ms  •  MANINA = FASE ATTUALE", error)
         } else {
-            "MASTER VERDE  •  FX GIALLO  •  MISURA…"
+            "TARGET FX  •  IN ATTESA DELLA MISURA…"
         }
         fxPhaseSeek?.invalidate()
     }
@@ -2011,7 +1998,7 @@ class MainActivity : Activity() {
                 setStroke(dp(1), Color.rgb(255,190,45))
             }
             setTextColor(Color.rgb(255,190,45))
-            contentDescription = "Allinea automaticamente la fase FX al centro del riferimento MASTER"
+            contentDescription = "Sposta la manina sul riferimento giallo per allineare FX al MASTER"
             setOnTouchListener { view, event ->
                 when (event.action) {
                     MotionEvent.ACTION_DOWN -> {
