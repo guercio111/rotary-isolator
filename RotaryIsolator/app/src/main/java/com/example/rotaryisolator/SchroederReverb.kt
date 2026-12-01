@@ -368,7 +368,8 @@ internal class SchroederReverb(private val sampleRate: Int) {
         reverbColorPercent: Int = 50,
         delaySyncOffsetMs: Float = 0f,
         fxPhaseOffsetMs: Float = 0f,
-        reverbBeatPercent: Int = 50
+        reverbBeatPercent: Int = 50,
+        linkDivisionPeriodMs: Float = 0f
     ) {
         if (delayResetRequested) {
             delayResetRequested = false
@@ -467,7 +468,7 @@ internal class SchroederReverb(private val sampleRate: Int) {
         // Output-latency phase correction is expressed in the selected FX
         // cycle for every division. Wrap to the nearest equivalent phase rather
         // than clamping long subdivisions or leaving short ones uncorrected.
-        val fxPhasePeriodMs = beatPeriodMs * beatFraction
+        val fxPhasePeriodMs = if (linkDivisionPeriodMs.isFinite() && linkDivisionPeriodMs > 0f) linkDivisionPeriodMs else beatPeriodMs * beatFraction
         var divisionSyncOffsetMs = delaySyncOffsetMs % fxPhasePeriodMs
         if (divisionSyncOffsetMs > fxPhasePeriodMs * 0.5f) divisionSyncOffsetMs -= fxPhasePeriodMs
         if (divisionSyncOffsetMs < -fxPhasePeriodMs * 0.5f) divisionSyncOffsetMs += fxPhasePeriodMs
@@ -477,7 +478,7 @@ internal class SchroederReverb(private val sampleRate: Int) {
             val manualMaximumMs = if (mode == 0) 500f else 8000f
             delayManualTimeMs.coerceIn(30f, manualMaximumMs)
         } else {
-            beatPeriodMs * beatFraction + divisionSyncOffsetMs
+            fxPhasePeriodMs + divisionSyncOffsetMs
         }
         val targetDelaySamples = (sampleRate * requestedDelayMs / 1000f)
             .coerceIn(1f, (delayBuffer.size - 2).toFloat())
