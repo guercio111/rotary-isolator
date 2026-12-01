@@ -2145,6 +2145,7 @@ class MainActivity : Activity() {
                 phaseHoldEnabled = BooleanArray(10)
                 phaseHoldPhase = FloatArray(10)
                 fxAutoPhaseCompensationMs = 0f
+                fxOutputLatencyMs = Float.NaN
                 fxStartupPhaseAligned = false
                 fxAppliedPhaseDelayMs = 0f
                 fxBpmLastBeatIndex = Long.MIN_VALUE
