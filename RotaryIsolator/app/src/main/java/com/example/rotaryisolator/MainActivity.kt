@@ -85,6 +85,7 @@ class MainActivity : Activity() {
     private var bpmStereoBuffer = ShortArray(4096)
     @Volatile private var bpmLastBeatIndex = Long.MIN_VALUE
     @Volatile private var fxBpmLastBeatIndex = Long.MIN_VALUE
+    @Volatile private var fxPhaseUiLastUpdateMs = 0L
     private var fxPhaseSeek: SeekBar? = null
     private var fxPhaseCaption: TextView? = null
     @Volatile private var bpmUiLastUpdate = 0L
@@ -211,15 +212,24 @@ class MainActivity : Activity() {
         val period = currentFxPeriodMs().coerceAtLeast(1f)
         return wrapFxPhaseOffsetMs(-latency - delaySyncOffsetMs, period)
     }
-    private fun syncFxPhaseSeekToMeasuredPhase() {
-        // Track the current jog/FX trim with the hand. The yellow target dot is
-        // deliberately independent and stays fixed while the user drags the hand.
+    private fun syncFxPhaseSeekToMeasuredPhase(
+        nowMs: Long = android.os.SystemClock.elapsedRealtime(),
+        masterPhaseMs: Long = validatedBeatEngine.getPhaseMs()
+    ) {
+        // The white hand is a live beat-phase indicator, not a parked trim marker.
+        // Advance it from the already-acquired MASTER phase using the selected
+        // FX division. The yellow dot remains the fixed latency-correction target.
+        // Dragging still changes only this division's phase trim; the BPM engine,
+        // its acquisition, LOCK/HOLD and the audio clock are left untouched.
         val period = currentFxPeriodMs().coerceAtLeast(1f)
-        // The yellow marker already represents the complete correction target
-        // (-route latency - delay-sync offset). The hand must use the exact same
-        // phase coordinate as that marker; adding delaySyncOffsetMs here shifts
-        // the hand away from the target and makes ALIGN look/behave incorrect.
-        var handOffset = wrapFxPhaseOffsetMs(currentFxPhaseOffsetMs(), period)
+        val masterPeriodMs = validatedBeatEngine.getPeriodMs()
+        val elapsedPhaseMs = if (masterPhaseMs > 0L && masterPeriodMs > 0.0) {
+            val elapsed = (nowMs - masterPhaseMs).toDouble()
+            (((elapsed % period.toDouble()) + period.toDouble()) % period.toDouble()).toFloat()
+        } else {
+            0f
+        }
+        val handOffset = wrapFxPhaseOffsetMs(currentFxPhaseOffsetMs() + elapsedPhaseMs, period)
         if (!handOffset.isFinite()) return
         val halfRange = (period * 0.5f).coerceAtLeast(1f)
         fxPhaseSeek?.let { seek ->
@@ -1473,6 +1483,13 @@ class MainActivity : Activity() {
             autoPhaseSynced = validatedBeatEngine.sync(nowMs)
             phase = validatedBeatEngine.getPhaseMs()
             period = validatedBeatEngine.getPeriodMs()
+        }
+        // Refresh the phase hand at display cadence so it visibly follows the
+        // acquired beat instead of waiting for the slower BPM text refresh.
+        if (phase > 0L && nowMs - fxPhaseUiLastUpdateMs >= 33L) {
+            fxPhaseUiLastUpdateMs = nowMs
+            val phaseForUi = phase
+            handler.post { syncFxPhaseSeekToMeasuredPhase(nowMs, phaseForUi) }
         }
         if (detected > 0f && period > 0.0 && phase > 0L) {
             val beatIndex = kotlin.math.floor((nowMs - phase).toDouble() / period).toLong()
