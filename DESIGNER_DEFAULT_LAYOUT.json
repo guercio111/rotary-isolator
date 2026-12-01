@@ -498,7 +498,7 @@
         "sizePreset": 2,
         "visible": true
       },
-      "__visual_decoration__1\/1\/1": {
+      "__visual_decoration__1/1/1": {
         "x": 0.17083333432674408,
         "y": 0.48750001192092896,
         "width": 0.8229166865348816,
@@ -507,7 +507,7 @@
         "sizePreset": 2,
         "visible": true
       },
-      "__visual_decoration__1\/1\/1\/0": {
+      "__visual_decoration__1/1/1/0": {
         "x": 0.17083333432674408,
         "y": 0.48750001192092896,
         "width": 0.8229166865348816,
@@ -814,18 +814,18 @@
         "visible": true
       },
       "element_path_1_1_1_0_0_3_0_2": {
-        "x": 0.686718761920929,
-        "y": 0.4841666519641876,
-        "width": 0.015625,
+        "x": 0.6807916746139526,
+        "y": 0.4729166626930237,
+        "width": 0.028,
         "height": 0.05166666582226753,
         "zOrder": 0,
         "sizePreset": 2,
         "visible": true
       },
       "element_desc_fx_beat_indicator_one_flash_per_full_master_beat": {
-        "x": 0.725781261920929,
-        "y": 0.4841666519641876,
-        "width": 0.015625,
+        "x": 0.7198541746139526,
+        "y": 0.4729166626930237,
+        "width": 0.028,
         "height": 0.05166666582226753,
         "zOrder": 0,
         "sizePreset": 2,
@@ -997,7 +997,8 @@
         "x": 0.6927083134651184,
         "y": 0.8168132305145264,
         "width": 0.024479102343320847,
-        "height": 0.07170329242944717,        "zOrder": 0,
+        "height": 0.07170329242944717,
+        "zOrder": 0,
         "sizePreset": 2,
         "visible": true
       },
@@ -1204,6 +1205,15 @@
         "y": 0.9761694073677063,
         "width": 0.13593749701976776,
         "height": 0.01516113243997097,
+        "zOrder": 0,
+        "sizePreset": 2,
+        "visible": true
+      },
+      "element_desc_frequalizer_fixed_align_reference": {
+        "x": 0.6354166865348816,
+        "y": 0.48124998807907104,
+        "width": 0.03750000149011612,
+        "height": 0.057500001043081284,
         "zOrder": 0,
         "sizePreset": 2,
         "visible": true
@@ -1831,7 +1841,7 @@
         "sizePreset": 2,
         "visible": true
       },
-      "__visual_decoration__1\/2\/0": {
+      "__visual_decoration__1/2/0": {
         "x": 0.009999999776482582,
         "y": 0.698437511920929,
         "width": 0.9800000190734863,
@@ -1840,7 +1850,7 @@
         "sizePreset": 2,
         "visible": true
       },
-      "__visual_decoration__1\/2\/0\/0": {
+      "__visual_decoration__1/2/0/0": {
         "x": 0.009999999776482582,
         "y": 0.698437511920929,
         "width": 0.9800000190734863,
@@ -1996,7 +2006,8 @@
       "element_path_1_2_0_0_1_1": {
         "x": 0.3733333349227905,
         "y": 0.7171875238418579,
-        "width": 0.009999999776482582,        "height": 0.265625,
+        "width": 0.009999999776482582,
+        "height": 0.265625,
         "zOrder": 0,
         "sizePreset": 2,
         "visible": false
@@ -2146,18 +2157,18 @@
         "visible": true
       },
       "element_path_1_2_0_0_1_2_2_0_2": {
-        "x": 0.5335625410079956,
+        "x": 0.5278750413060188,
         "y": 0.6225129961967468,
-        "width": 0.030625000596046448,
+        "width": 0.042,
         "height": 0.03882812336087227,
         "zOrder": 0,
         "sizePreset": 2,
         "visible": true
       },
       "element_desc_fx_beat_indicator_one_flash_per_full_master_beat": {
-        "x": 0.5983125567436218,
+        "x": 0.5926250300332904,
         "y": 0.6225129961967468,
-        "width": 0.03062494657933712,
+        "width": 0.042,
         "height": 0.03882812336087227,
         "zOrder": 0,
         "sizePreset": 2,
@@ -2429,10 +2440,10 @@
     "phone_portrait": {}
   },
   "elementCounts": {
-    "tablet_landscape": 134,
+    "tablet_landscape": 135,
     "tablet_portrait": 135,
     "phone_landscape": 0,
     "phone_portrait": 0
   },
-  "exportedAtEpochMs": 1795877375690
+  "exportedAtEpochMs": 1796152585460
 }
