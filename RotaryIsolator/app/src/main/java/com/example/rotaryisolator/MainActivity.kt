@@ -215,9 +215,11 @@ class MainActivity : Activity() {
         // Track the current jog/FX trim with the hand. The yellow target dot is
         // deliberately independent and stays fixed while the user drags the hand.
         val period = currentFxPeriodMs().coerceAtLeast(1f)
-        var handOffset = (currentFxPhaseOffsetMs() + delaySyncOffsetMs) % period
-        if (handOffset > period * 0.5f) handOffset -= period
-        if (handOffset < -period * 0.5f) handOffset += period
+        // The yellow marker already represents the complete correction target
+        // (-route latency - delay-sync offset). The hand must use the exact same
+        // phase coordinate as that marker; adding delaySyncOffsetMs here shifts
+        // the hand away from the target and makes ALIGN look/behave incorrect.
+        var handOffset = wrapFxPhaseOffsetMs(currentFxPhaseOffsetMs(), period)
         if (!handOffset.isFinite()) return
         val halfRange = (period * 0.5f).coerceAtLeast(1f)
         fxPhaseSeek?.let { seek ->
@@ -1955,6 +1957,7 @@ class MainActivity : Activity() {
             // the yellow FX marker. The requested trim alone can point the hand
             // the wrong way while DSP smoothing/latency is still being applied.
             syncFxPhaseSeekToMeasuredPhase()
+            phaseJogLastProgress = fxPhaseSeek?.progress ?: phaseJogLastProgress
             fxBpmLastBeatIndex = Long.MIN_VALUE
             scheduleUpdate()
         }
@@ -2359,8 +2362,10 @@ class MainActivity : Activity() {
                     // Select this division's own saved phase trim. No phase is
                     // copied from the previously selected division.
                     delayDivision = index
-                    phaseJogLastProgress = 200
                     syncFxPhaseSeekToMeasuredPhase()
+                    // Reset the drag delta baseline to the newly selected
+                    // division's actual saved phase position, not the center.
+                    phaseJogLastProgress = fxPhaseSeek?.progress ?: 200
                     refreshFxPhaseUi()
                     fxBpmLastBeatIndex = Long.MIN_VALUE
                     paintDivisionButtons()
