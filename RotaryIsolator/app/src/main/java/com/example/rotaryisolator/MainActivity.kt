@@ -1481,9 +1481,16 @@ class MainActivity : Activity() {
         if (detected > 0f && period > 0.0 && phase > 0L) {
             // Publish the exact phase anchor from the existing detector. The
             // DPLL consumes this snapshot; it never runs a second beat detector.
-            masterClockPhaseMs = phase
-            masterClockPeriodMs = (60000f / delayBpm.coerceIn(60f, 180f))
-            masterClockTimestampMs = nowMs
+            if ((delayClockLocked || (autoBpmEnabled && autoPhaseSynced)) &&
+                confidence >= 0.45f && period in 333.0..1000.0) {
+                masterClockPhaseMs = phase
+                // Keep phase and period from the same validated clock snapshot.
+                masterClockPeriodMs = period.toFloat()
+                masterClockTimestampMs = nowMs
+            } else {
+                // Manual BPM mode or an unacquired AUTO clock must not steer the DPLL.
+                masterClockTimestampMs = 0L
+            }
             val beatIndex = kotlin.math.floor((nowMs - phase).toDouble() / period).toLong()
             if (bpmLastBeatIndex != Long.MIN_VALUE && beatIndex > bpmLastBeatIndex) {
                 handler.post {
