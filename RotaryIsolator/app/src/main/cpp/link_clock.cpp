@@ -90,11 +90,11 @@ Java_com_example_rotaryisolator_LinkClock_nativeQuantumDurationMs(
         std::lock_guard<std::mutex> lock(gMutex);
         if (!gLink) return 0.0;
         const auto state = gLink->captureAppSessionState();
-        const auto start = state.timeAtBeat(0.0, quantumBeats);
-        const auto end = state.timeAtBeat(quantumBeats, quantumBeats);
-        const auto duration = end - start;
-        const double milliseconds =
-            std::chrono::duration<double, std::milli>(duration).count();
+        const double bpm = state.tempo();
+        if (!std::isfinite(bpm) || bpm <= 0.0) return 0.0;
+        // The Link session tempo is the single source for every quantum.
+        // Keep the result in double precision until it reaches the DSP.
+        const double milliseconds = 60000.0 * quantumBeats / bpm;
         return std::isfinite(milliseconds) && milliseconds > 0.0
             ? milliseconds : 0.0;
     } catch (...) {
