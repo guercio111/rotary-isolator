@@ -154,6 +154,10 @@ class MainActivity : Activity() {
     @Volatile private var fxStartupPhaseAligned = false
     // Smoothed phase delay currently applied inside the DSP, not merely requested by the UI.
     @Volatile private var fxAppliedPhaseDelayMs = 0f
+    // Latest validated MASTER phase snapshot shared with the audio DSP thread.
+    @Volatile private var masterClockPhaseMs = 0L
+    @Volatile private var masterClockPeriodMs = 0f
+    @Volatile private var masterClockTimestampMs = 0L
     private fun fxPeriodMsForDivision(index: Int): Float {
         val fraction = floatArrayOf(1f / 16f, 1f / 8f, 1f / 4f, 1f / 2f, 3f / 4f, 1f, 2f, 4f, 8f, 16f)[index.coerceIn(0, 9)]
         return (60000f / delayBpm.coerceIn(60f, 180f) * fraction).coerceAtLeast(1f)
@@ -1475,6 +1479,11 @@ class MainActivity : Activity() {
             period = validatedBeatEngine.getPeriodMs()
         }
         if (detected > 0f && period > 0.0 && phase > 0L) {
+            // Publish the exact phase anchor from the existing detector. The
+            // DPLL consumes this snapshot; it never runs a second beat detector.
+            masterClockPhaseMs = phase
+            masterClockPeriodMs = (60000f / delayBpm.coerceIn(60f, 180f))
+            masterClockTimestampMs = nowMs
             val beatIndex = kotlin.math.floor((nowMs - phase).toDouble() / period).toLong()
             if (bpmLastBeatIndex != Long.MIN_VALUE && beatIndex > bpmLastBeatIndex) {
                 handler.post {
@@ -2972,7 +2981,8 @@ class MainActivity : Activity() {
                                 fxLowEnabled, fxMidEnabled, fxHighEnabled,
                                 reverbLowEnabled, reverbMidEnabled, reverbHighEnabled,
                                 reverbFeedbackPercent, 50, reverbColorPercent,
-                                delaySyncOffsetMs, currentFxPhaseOffsetMs(), reverbBeatPercent
+                                delaySyncOffsetMs, currentFxPhaseOffsetMs(), reverbBeatPercent,
+                                masterClockPhaseMs, masterClockPeriodMs, masterClockTimestampMs, readCompleted
                             )
                             fxAppliedPhaseDelayMs = processor.getFxPhaseDelayMs()
                             var written = 0
