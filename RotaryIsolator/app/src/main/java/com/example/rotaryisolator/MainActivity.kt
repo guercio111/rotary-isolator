@@ -86,6 +86,17 @@ class MainActivity : Activity() {
     @Volatile private var bpmLastBeatIndex = Long.MIN_VALUE
     @Volatile private var fxBpmLastBeatIndex = Long.MIN_VALUE
     private var fxPhaseSeek: SeekBar? = null
+    private var reverbPowerControl: TextView? = null
+    private var delayPowerControl: TextView? = null
+    private var reverbSendControl: RotaryControl? = null
+    private var reverbToneControl: RotaryControl? = null
+    private var reverbFeedbackControl: RotaryControl? = null
+    private var delayLevelControl: RotaryControl? = null
+    private var delayFeedbackControl: RotaryControl? = null
+    private var delayToneControl: RotaryControl? = null
+    private var repaintReverbBands: (() -> Unit)? = null
+    private var repaintFxBands: (() -> Unit)? = null
+    private var repaintDelayModes: (() -> Unit)? = null
     private var fxPhaseCaption: TextView? = null
     @Volatile private var bpmUiLastUpdate = 0L
     // TEST252 diffuse parallel reverb engine.
@@ -1737,6 +1748,7 @@ class MainActivity : Activity() {
                 if (reverbOn) updateEffectsCapture(true)
             }
         }
+        reverbPowerControl = reverbPower
         val reverbTitle = label("REVERB", 13f, colorReverb)
         reverbTitle.gravity = Gravity.CENTER_VERTICAL
         header.gravity = Gravity.CENTER_VERTICAL
@@ -1763,6 +1775,9 @@ class MainActivity : Activity() {
             { "${reverbFeedbackPercent}%" }, onEnd = { save() }, titleInside = false,
             wheelMultiplier = { if (mouseWheelAdjustOn) mouseWheelSensitivity else 1f }, labelScale = 1.1f
         )
+        reverbSendControl = sendDial
+        reverbToneControl = toneDial
+        reverbFeedbackControl = reverbFeedbackDial
         val reverbRow = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
@@ -1822,6 +1837,18 @@ class MainActivity : Activity() {
         addReverbBandButton("LOW", { reverbLowEnabled }, { reverbLowEnabled = !reverbLowEnabled })
         addReverbBandButton("MID", { reverbMidEnabled }, { reverbMidEnabled = !reverbMidEnabled })
         addReverbBandButton("HIGH", { reverbHighEnabled }, { reverbHighEnabled = !reverbHighEnabled })
+        repaintReverbBands = {
+            for (i in 0 until reverbBandRow.childCount) {
+                val button = reverbBandRow.getChildAt(i) as? TextView ?: continue
+                val selected = when (i) { 0 -> reverbLowEnabled; 1 -> reverbMidEnabled; else -> reverbHighEnabled }
+                button.background = android.graphics.drawable.GradientDrawable().apply {
+                    cornerRadius = dp(4).toFloat()
+                    setColor(if (selected) colorReverb else Color.rgb(55,62,72))
+                    setStroke(dp(1), colorReverb)
+                }
+                button.setTextColor(if (selected) Color.BLACK else Color.WHITE)
+            }
+        }
         reverbRow.addView(reverbBandRow, LinearLayout.LayoutParams(-1, dp(28)))
         // The Reverb fade strip is intentionally replaced by this third rotary control.
         // The existing smooth Reverb fade remains internal to the DSP.
@@ -1838,6 +1865,7 @@ class MainActivity : Activity() {
             { "$delayMix%" }, onEnd = { save() }, titleInside = false, spaciousText = true,
             wheelMultiplier = { if (mouseWheelAdjustOn) mouseWheelSensitivity else 1f }
         )
+        delayLevelControl = delayDial
         val delayControls = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
@@ -1970,9 +1998,17 @@ class MainActivity : Activity() {
                 fxPhaseCaption?.text = "ATTENDI MISURA FASE"
                 return
             }
+            // Keep the yellow target fixed: change only the selected division's
+            // user phase trim so the white SeekBar thumb lands on that target.
             setCurrentFxPhaseOffsetMs(target)
-            syncFxPhaseSeekToMeasuredPhase()
-            phaseJogLastProgress = fxPhaseSeek?.progress ?: phaseJogLastProgress
+            val period = currentFxPeriodMs().coerceAtLeast(1f)
+            val halfRange = (period * 0.5f).coerceAtLeast(1f)
+            val targetProgress = (200f - target / halfRange * 200f).roundToInt().coerceIn(0, 400)
+            fxPhaseSeek?.let { seek ->
+                seek.progress = targetProgress
+                seek.invalidate()
+            }
+            phaseJogLastProgress = targetProgress
             refreshFxPhaseUi()
             scheduleUpdate()
         }
@@ -2058,16 +2094,41 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
             paintClockButton(this, false)
             setOnClickListener {
-                // RST also clears the old delay feedback history; otherwise
-                // long repeats from the previous phase keep playing against the new clock.
+                // Full reset of the complete Beat FX / Reverb section.
                 parallelReverbProcessor?.requestDelayReset()
+                reverbOn = false
+                reverbMix = 0
+                reverbSize = 950
+                reverbBeatPercent = 50
+                reverbHpHz = 420
+                reverbLpHz = 14000
+                reverbFadeMs = 1400
+                reverbFeedbackPercent = 50
+                reverbColorPercent = 50
+                reverbLowEnabled = true
+                reverbMidEnabled = true
+                reverbHighEnabled = true
+
+                delayOn = false
+                delayMix = 0
+                delayFeedbackPercent = 0
+                delayTonePercent = 50
+                fxLowEnabled = false
+                fxMidEnabled = true
+                fxHighEnabled = true
+                delayMode = 2
+                selectedBeatFx = 2
+                delayFadeMs = 1400
+                delayDivision = 2
+                delayManualMode = false
+                delayManualTimePercent = 50f
+
                 delayBpmCorrection = 0f
                 validatedBeatEngine.setPitchPercent(0f)
                 delayClockLocked = false
                 validatedBeatEngine.setClockLocked(false)
-                // RST means a genuinely clean phase restart: discard detector history,
-                // all manual division trims and any previous AUTO acquisition.
                 validatedBeatEngine.reset()
+                autoBpmEnabled = false
                 autoPhaseSynced = false
                 autoBpmHistory.clear()
                 autoBpmPreviousBass = 0f
@@ -2076,31 +2137,46 @@ class MainActivity : Activity() {
                 autoBpmHasEstimate = false
                 autoBpmNextBeatMs = 0L
                 delayTapIntervals.clear()
-                // A track change starts a new TAP session as well: never let the
-                // first tap on the next record inherit the last tap timestamp.
                 lastDelayTapMs = 0L
-                // Do not carry the previous record's tempo into the new session.
-                // AUTO/LOCK will populate these values again from the fresh track.
                 delayTapBpm = 120f
                 delayBpm = 120f
                 delaySyncOffsetMs = 0f
                 phaseHoldEnabled = BooleanArray(10)
                 phaseHoldPhase = FloatArray(10)
-                repaintDivisionButtons?.invoke()
-                // Latency compensation is recalculated from the current audio route.
                 fxAutoPhaseCompensationMs = 0f
                 fxStartupPhaseAligned = false
+                fxAppliedPhaseDelayMs = 0f
                 fxBpmLastBeatIndex = Long.MIN_VALUE
                 bpmLastBeatIndex = Long.MIN_VALUE
-                refreshFxPhaseUi()
+
+                // Refresh every visible control so no old value remains on screen.
+                reverbPowerControl?.let { styleToggle(it, false, colorReverb) }
+                delayPowerControl?.let { styleToggle(it, false, colorDelay) }
+                reverbSendControl?.setValueExternally(0f)
+                reverbToneControl?.setValueExternally(50f)
+                reverbFeedbackControl?.setValueExternally(50f)
+                delayLevelControl?.setValueExternally(0f)
+                delayFeedbackControl?.setValueExternally(0f)
+                delayToneControl?.setValueExternally(50f)
+                delayTimeDial?.setValueExternally(50f)
+                repaintReverbBands?.invoke()
+                repaintFxBands?.invoke()
+                repaintDelayModes?.invoke()
+                repaintDivisionButtons?.invoke()
+                paintAutoBpmButton()
+                autoButton.text = "AUTO"
+                paintClockButton(autoButton, false)
+                lockButton.text = "LOCK"
+                paintClockButton(lockButton, false)
+                bpmLabel.text = "120.0"
+                bpmReadout?.text = "ATTENDI BPM STABILE"
+                bpmFineSeek?.progress = 100
                 fxPhaseSeek?.progress = 200
                 phaseJogLastProgress = 200
                 fxPhaseSeek?.invalidate()
-                bpmReadout?.text = "ATTENDI BPM STABILE"
-                bpmFineSeek?.progress = 100
-                lockButton.text = "LOCK"
-                paintClockButton(lockButton, false)
-                save(); scheduleUpdate()
+                refreshFxPhaseUi()
+                save()
+                scheduleUpdate()
             }
         }
         val delayPower = TextView(this).apply {
@@ -2118,6 +2194,7 @@ class MainActivity : Activity() {
                 }
             }
         }
+        delayPowerControl = delayPower
         val delayHeader = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -2303,6 +2380,7 @@ class MainActivity : Activity() {
             })
         }
         paintModeButtons()
+        repaintDelayModes = { paintModeButtons() }
         delayControls.addView(modeRow, LinearLayout.LayoutParams(-1, 0, 1.1f).apply { topMargin = dp(3); bottomMargin = dp(3) })
 
         val divisions = LinearLayout(this).apply {
@@ -2443,6 +2521,18 @@ class MainActivity : Activity() {
         addFrequencyButton("FX LOW", { fxLowEnabled }, { fxLowEnabled = !fxLowEnabled })
         addFrequencyButton("FX MID", { fxMidEnabled }, { fxMidEnabled = !fxMidEnabled })
         addFrequencyButton("FX HIGH", { fxHighEnabled }, { fxHighEnabled = !fxHighEnabled })
+        repaintFxBands = {
+            for (i in 0 until frequencyRow.childCount) {
+                val button = frequencyRow.getChildAt(i) as? TextView ?: continue
+                val selected = when (i) { 0 -> fxLowEnabled; 1 -> fxMidEnabled; else -> fxHighEnabled }
+                button.background = android.graphics.drawable.GradientDrawable().apply {
+                    cornerRadius = dp(4).toFloat()
+                    setColor(if (selected) colorDelay else Color.rgb(55,62,72))
+                    setStroke(dp(1), colorDelay)
+                }
+                button.setTextColor(if (selected) Color.BLACK else Color.WHITE)
+            }
+        }
         delayControls.addView(frequencyRow, LinearLayout.LayoutParams(-1, 0, 1.15f).apply { topMargin = dp(3); bottomMargin = dp(3) })
 
 
@@ -2458,6 +2548,8 @@ class MainActivity : Activity() {
             { "${delayTonePercent}%" }, onEnd = { save() }, titleInside = false, spaciousText = true,
             wheelMultiplier = { if (mouseWheelAdjustOn) mouseWheelSensitivity else 1f }
         )
+        delayFeedbackControl = delayFeedbackDial
+        delayToneControl = delayToneDial
         val delayRow = LinearLayout(this).apply {
             orientation = if (!phonePortrait && wideLayout) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
