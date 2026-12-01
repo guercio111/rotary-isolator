@@ -204,8 +204,9 @@ internal class SchroederReverb(private val sampleRate: Int) {
     private var delayTargetCandidateSamples = sampleRate * 0.5f
     private var delayTargetStableSamples = 0
     private val delayTargetStabilitySamples = (sampleRate * 0.075f).toInt().coerceAtLeast(1)
-    // BPM tracking must scale with the selected delay: a fixed 2 ms deadband
-    // hides meaningful tempo corrections on short divisions (especially 1/16 and 1/8).
+    // The short subdivisions need a quicker target-settle window. Longer divisions
+    // retain the established 75 ms window exactly.
+    private val delayTargetStabilitySamples = (sampleRate * 0.075f).toInt().coerceAtLeast(1)
     // Smooth mode/feedback/tone changes so coefficient jumps cannot excite the loop.
     private var smoothedDelayFeedback = 0f
     private var smoothedDelayInputGain = 0.68f
@@ -548,19 +549,29 @@ internal class SchroederReverb(private val sampleRate: Int) {
             delayTargetCandidateSamples = targetDelaySamples
             delayTargetStableSamples = 0
         } else {
-            // Do not restart the fade for every small BPM/TIME update. Wait until
-            // the target has been stable for 75 ms, then perform one clean handoff.
-            val targetJitterSamples = (targetDelaySamples * 0.002f).coerceAtLeast(sampleRate * 0.0005f)
+            // 1/16 and 1/8 have very short cycles: accept a settled correction
+            // after a shorter observation window and with a finer time deadband.
+            // Every other division keeps the original 75 ms / 0.5 ms minimum logic.
+            val targetStabilitySamples = when (delayDivision) {
+                0 -> (sampleRate * 0.008f).toInt().coerceAtLeast(1)  // 1/16: 8 ms
+                1 -> (sampleRate * 0.012f).toInt().coerceAtLeast(1)  // 1/8: 12 ms
+                else -> delayTargetStabilitySamples
+            }
+            val targetJitterSamples = when (delayDivision) {
+                0 -> sampleRate * 0.00010f // 1/16: 0.10 ms
+                1 -> sampleRate * 0.00015f // 1/8: 0.15 ms
+                else -> (targetDelaySamples * 0.002f).coerceAtLeast(sampleRate * 0.0005f)
+            }
             if (abs(targetDelaySamples - delayTargetCandidateSamples) > targetJitterSamples) {
                 delayTargetCandidateSamples = targetDelaySamples
                 delayTargetStableSamples = 0
             } else {
                 delayTargetStableSamples =
-                    (delayTargetStableSamples + count).coerceAtMost(delayTargetStabilitySamples)
+                    (delayTargetStableSamples + count).coerceAtMost(targetStabilitySamples)
             }
             if (!delayDivisionSwitch &&
-                delayTargetStableSamples >= delayTargetStabilitySamples &&
-                abs(targetDelaySamples - delayTransitionToSamples) > (targetDelaySamples * 0.002f).coerceAtLeast(sampleRate * 0.0005f)) {
+                delayTargetStableSamples >= targetStabilitySamples &&
+                abs(targetDelaySamples - delayTransitionToSamples) > targetJitterSamples) {
                 delayTransitionFromSamples = delayTransitionToSamples
                 delayTransitionToSamples = targetDelaySamples
                 delayTransitionPosition = 0
