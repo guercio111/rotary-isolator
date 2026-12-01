@@ -570,7 +570,7 @@ internal class SchroederReverb(private val sampleRate: Int) {
         // Phase trim from the clock arrows is applied to the audible delay
         // read head as well as the beat lamps; the transition below crossfades it.
         val nominalBeatPeriodMs = 60000f / delayBpm.coerceIn(60f, 180f)
-        val pllActive = if (!delayManualMode && masterPeriodMs > 0f) {
+        val pllActive = if (!delayManualMode && delayDivision <= 1 && masterPeriodMs > 0f) {
             beatPhaseLoop.update(
                 masterPhaseMs, masterPeriodMs, masterTimestampMs,
                 masterNowMs, count, beatFraction
