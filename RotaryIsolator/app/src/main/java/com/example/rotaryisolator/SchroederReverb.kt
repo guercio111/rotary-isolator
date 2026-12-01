@@ -551,6 +551,16 @@ internal class SchroederReverb(private val sampleRate: Int) {
             // Do not restart the fade for every small BPM/TIME update. Wait until
             // the target has been stable for 75 ms, then perform one clean handoff.
             val targetJitterSamples = (targetDelaySamples * 0.002f).coerceAtLeast(sampleRate * 0.0005f)
+            // The original 75 ms settle window is longer than a complete 1/8
+            // or 1/16 repeat. It makes the short divisions follow BPM changes
+            // late, so scale only their settle window to a small fraction of
+            // their own cycle. All longer divisions retain the proven 75 ms.
+            val requiredTargetStableSamples = if (delayDivision <= 1) {
+                (sampleRate * (fxPhasePeriodMs / 1000f * 0.12f).coerceIn(0.003f, 0.008f))
+                    .toInt().coerceAtLeast(1)
+            } else {
+                delayTargetStabilitySamples
+            }
             if (abs(targetDelaySamples - delayTargetCandidateSamples) > targetJitterSamples) {
                 delayTargetCandidateSamples = targetDelaySamples
                 delayTargetStableSamples = 0
@@ -559,7 +569,7 @@ internal class SchroederReverb(private val sampleRate: Int) {
                     (delayTargetStableSamples + count).coerceAtMost(delayTargetStabilitySamples)
             }
             if (!delayDivisionSwitch &&
-                delayTargetStableSamples >= delayTargetStabilitySamples &&
+                delayTargetStableSamples >= requiredTargetStableSamples &&
                 abs(targetDelaySamples - delayTransitionToSamples) > (targetDelaySamples * 0.002f).coerceAtLeast(sampleRate * 0.0005f)) {
                 delayTransitionFromSamples = delayTransitionToSamples
                 delayTransitionToSamples = targetDelaySamples
