@@ -83,7 +83,10 @@ internal object LinkClock {
         }
     }
 
-    @JvmStatic private external fun nativeUpdate(\n        bpm: Double,\n        masterPhaseMs: Long\n    ): Boolean
+    @JvmStatic private external fun nativeUpdate(
+        bpm: Double,
+        masterPhaseMs: Long
+    ): Boolean
 
     @JvmStatic private external fun nativeQuantumDurationMs(quantumBeats: Double): Double
 
