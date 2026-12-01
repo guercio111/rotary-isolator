@@ -1924,15 +1924,10 @@ class MainActivity : Activity() {
                         // AUTO's pending acquisition from re-syncing it.
                         autoPhaseSynced = true
                         delayBpm = validatedBeatEngine.getClockBpm().coerceIn(60f,180f)
-                        // Center only the jog control; preserve the normalized FX phase trim.
-                        phaseJogLastProgress = 200
-                        fxPhaseSeek?.let { seek ->
-                            android.animation.ValueAnimator.ofInt(seek.progress, 200).apply {
-                                duration = 180L
-                                addUpdateListener { animation -> seek.progress = animation.animatedValue as Int }
-                                start()
-                            }
-                        }
+                        // LOCK changes only the tempo clock. Keep the FX jog at
+                        // its current phase position; never snap it to MASTER green.
+                        syncFxPhaseSeekToMeasuredPhase()
+                        phaseJogLastProgress = fxPhaseSeek?.progress ?: phaseJogLastProgress
                     }
                     text = if (delayClockLocked) "LOCK ON" else "LOCK"
                     paintClockButton(this, delayClockLocked)
@@ -1963,29 +1958,20 @@ class MainActivity : Activity() {
             fxBpmLastBeatIndex = Long.MIN_VALUE
             scheduleUpdate()
         }
-        fun autoCenterFxPhase() {
-            val error = currentFxPhaseErrorMs()
-            if (!error.isFinite()) {
+        fun alignFxPhaseToYellowTarget() {
+            // The yellow marker is the fixed latency-compensation target.
+            // Set the selected division's total phase offset directly to it:
+            // ALIGN moves the hand/audio phase, never the marker or MASTER.
+            val target = currentFxPhaseMarkerMs()
+            if (!target.isFinite()) {
                 fxPhaseCaption?.text = "ATTENDI MISURA FASE"
                 return
             }
-            val halfRange = (currentFxPeriodMs() * 0.5f).coerceAtLeast(1f)
-            // Apply the inverse of the measured FX phase error. Wrap the
-            // correction into one half-beat so the jog remains in its range.
-            val fullRange = halfRange * 2f
-            var corrected = (currentFxPhaseOffsetMs() - error) % fullRange
-            if (corrected > halfRange) corrected -= fullRange
-            if (corrected < -halfRange) corrected += fullRange
-            setCurrentFxPhaseOffsetMs(corrected)
-            fxBpmLastBeatIndex = Long.MIN_VALUE
-            // ALIGN corrects the audible phase against MASTER, then parks
-            // the yellow hand on the resulting yellow marker. It must not
-            // force the hand to the track centre: the compensation can be off-centre.
+            setCurrentFxPhaseOffsetMs(target)
             syncFxPhaseSeekToMeasuredPhase()
-            phaseJogLastProgress = fxPhaseSeek?.progress ?: 200
+            phaseJogLastProgress = fxPhaseSeek?.progress ?: phaseJogLastProgress
             refreshFxPhaseUi()
             scheduleUpdate()
-            fxPhaseSeek?.postDelayed({ refreshFxPhaseUi() }, 220L)
         }
         val autoCenterButton = TextView(this).apply {
             text = "ALIGN"
@@ -1998,11 +1984,11 @@ class MainActivity : Activity() {
                 setStroke(dp(1), Color.rgb(255,190,45))
             }
             setTextColor(Color.rgb(255,190,45))
-            contentDescription = "Sposta la manina sul riferimento giallo per allineare FX al MASTER"
+            contentDescription = "Sposta soltanto la manina sul riferimento giallo fisso per allineare FX al MASTER"
             setOnTouchListener { view, event ->
                 when (event.action) {
                     MotionEvent.ACTION_DOWN -> {
-                        autoCenterFxPhase()
+                        alignFxPhaseToYellowTarget()
                         (view.background as? android.graphics.drawable.GradientDrawable)?.setColor(Color.rgb(255,190,45))
                         (view as TextView).setTextColor(Color.BLACK)
                         true
@@ -2147,7 +2133,6 @@ class MainActivity : Activity() {
         }
         fxBpmBeat = fxBeatLamp
         delayTop.addView(tapButton, LinearLayout.LayoutParams(dp(48), dp(46)).apply { leftMargin = dp(4); rightMargin = dp(2) })
-        delayTop.addView(autoCenterButton, LinearLayout.LayoutParams(dp(48), dp(40)).apply { rightMargin = dp(4) })
         delayTop.addView(bpmBeat, LinearLayout.LayoutParams(dp(40), dp(40)).apply { rightMargin = dp(2) })
         delayTop.addView(fxBeatLamp, LinearLayout.LayoutParams(dp(40), dp(40)).apply { rightMargin = dp(4) })
         delayTop.addView(bpmLabel, LinearLayout.LayoutParams(0, dp(46), 1f))
@@ -2156,7 +2141,9 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
         }
-        listOf(autoButton, lockButton, phaseBackButton, phaseForwardButton, skipBeatButton, resetButton).forEachIndexed { index, control ->
+        // Keep ALIGN beside LOCK in the same row, with its own non-overlapping
+        // slot. It must never sit directly above/under LOCK as a separate layer.
+        listOf(autoButton, lockButton, autoCenterButton, phaseBackButton, phaseForwardButton, skipBeatButton, resetButton).forEachIndexed { index, control ->
             clockControlRow.addView(control, LinearLayout.LayoutParams(0, dp(34), 1f).apply {
                 if (index > 0) leftMargin = dp(3)
             })
@@ -2199,9 +2186,9 @@ class MainActivity : Activity() {
         bpmFineSeek = fineSeek
         delayControls.addView(fineSeek, LinearLayout.LayoutParams(-1, 0, 0.9f).apply { topMargin = dp(2); bottomMargin = dp(2) })
 
-        // Separate spring-centred FX phase jog. Dragging changes only the FX
-        // phase trim; on release the handle returns to centre while the trim
-        // remains applied. The existing PITCH fader above is left untouched.
+        // Independent FX phase jog. Dragging changes the FX phase trim;
+        // the hand stays at its selected phase after release. The yellow target
+        // remains fixed, and the existing PITCH fader above is untouched.
         val fxPhaseTitle = label("FX PHASE JOG  •  MISURA…", 8f, colorDelay).apply {
             gravity = Gravity.CENTER
         }
@@ -2223,8 +2210,8 @@ class MainActivity : Activity() {
                         // Use the exact period used by the DSP and phase markers.
                         // Deriving it from the MASTER detector instead can diverge
                         // from the locked FX BPM, especially at 1/16 and 16 beats.
-                        // The thumb is spring-centred: centre-to-edge spans half an FX beat.
-                        // Full travel therefore spans one complete selected FX period,
+                        // The hand is an absolute phase position: full travel spans
+                        // one complete selected FX period,
                         // matching the phase-marker mapping and the arrow adjustment range.
                         // Preserve the full-range drag for ordinary divisions.
                         // At 1/16 use a little more travel per pixel; at 16 beats
