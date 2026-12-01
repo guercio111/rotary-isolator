@@ -158,14 +158,16 @@ jobs:
               s = s.replace("android {", "android {\n" + block, 1)
           p.write_text(s)
           print("Configured unique applicationId: com.example.rotaryisolator.layoutdraft")
+          nl = chr(10)
           if "ndkVersion" not in s:
-              s = s.replace("android {", 'android {\\n    ndkVersion = "27.2.12479018"\\n', 1) if is_kts else s.replace("android {", 'android {\\n    ndkVersion "27.2.12479018"\\n', 1)
+              ndk_line = '    ndkVersion = "27.2.12479018"' if is_kts else '    ndkVersion "27.2.12479018"'
+              s = s.replace("android {", "android {" + nl + ndk_line + nl, 1)
           if "externalNativeBuild" not in s:
               if is_kts:
-                  native_block = '    externalNativeBuild {\\n        cmake {\\n            path = file("src/main/cpp/CMakeLists.txt")\\n            version = "3.22.1"\\n        }\\n    }\\n'
+                  native_lines = ['    externalNativeBuild {', '        cmake {', '            path = file("src/main/cpp/CMakeLists.txt")', '            version = "3.22.1"', '        }', '    }']
               else:
-                  native_block = '    externalNativeBuild {\\n        cmake {\\n            path "src/main/cpp/CMakeLists.txt"\\n            version "3.22.1"\\n        }\\n    }\\n'
-              s = s.replace("android {", "android {\\n" + native_block, 1)
+                  native_lines = ['    externalNativeBuild {', '        cmake {', '            path "src/main/cpp/CMakeLists.txt"', '            version "3.22.1"', '        }', '    }']
+              s = s.replace("android {", "android {" + nl + nl.join(native_lines) + nl, 1)
           p.write_text(s)
           print("Configured Android NDK and pinned Ableton Link CMake bridge")
           PY
