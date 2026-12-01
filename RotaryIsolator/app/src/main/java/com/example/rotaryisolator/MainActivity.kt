@@ -2096,7 +2096,7 @@ class MainActivity : Activity() {
             paintClockButton(this, false)
             setOnClickListener {
                 // Full reset of the complete Beat FX / Reverb section.
-                parallelReverbProcessor?.requestDelayReset()
+                parallelReverbProcessor?.requestFullReset()
                 reverbOn = false
                 reverbMix = 0
                 reverbSize = 950
