@@ -1987,7 +1987,7 @@ class MainActivity : Activity() {
                 setStroke(dp(1), Color.rgb(255,190,45))
             }
             setTextColor(Color.rgb(255,190,45))
-            contentDescription = "Sposta soltanto la manina sul riferimento giallo fisso per allineare FX al MASTER"
+            contentDescription = "FREQUALIZER_FIXED_ALIGN_REFERENCE"
             setOnTouchListener { view, event ->
                 when (event.action) {
                     MotionEvent.ACTION_DOWN -> {
