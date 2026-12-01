@@ -61,7 +61,7 @@ class MainActivity : Activity() {
             // RESTORE: retain the original measured phase marker and SeekBar thumb-follow behavior.
             // Do not draw a false "aligned" yellow marker until Android provides
             // valid monotonic timestamps for both capture and playback streams.
-            val phaseErrorMs = currentFxPhaseErrorMs()
+            val phaseErrorMs = currentFxPhaseMarkerMs()
             if (phaseErrorMs.isFinite()) {
                 val fxPeriodMs = currentFxPeriodMs()
                 val fxFraction = (phaseErrorMs / fxPeriodMs).coerceIn(-0.5f, 0.5f)
@@ -202,6 +202,16 @@ class MainActivity : Activity() {
         if (error < -period * 0.5f) error += period
         return error
     }
+    // The yellow marker and its SeekBar thumb show the correction being applied,
+    // not the residual error after latency compensation. Showing the residual
+    // made the marker sit at centre for every division because AUTO compensation
+    // intentionally cancels the measured route latency. Keep the true residual
+    // separate for ALIGN and diagnostics.
+    private fun currentFxPhaseMarkerMs(): Float {
+        if (!fxOutputLatencyMs.isFinite()) return Float.NaN
+        val period = currentFxPeriodMs().coerceAtLeast(1f)
+        return wrapFxPhaseOffsetMs(currentFxPhaseOffsetMs() + delaySyncOffsetMs, period)
+    }
     private fun syncFxPhaseSeekToMeasuredPhase() {
         // Prefer the measured capture-to-playback phase whenever Android has
         // supplied valid monotonic timestamps. If that measurement is not yet
@@ -209,7 +219,7 @@ class MainActivity : Activity() {
         // the arrow controls never appear frozen while the DSP is responding.
         // The phase marker/caption continue to use currentFxPhaseErrorMs(),
         // which deliberately remains unavailable until a real measurement exists.
-        val measuredError = currentFxPhaseErrorMs()
+        val measuredError = currentFxPhaseMarkerMs()
         val period = currentFxPeriodMs().coerceAtLeast(1f)
         val error = if (measuredError.isFinite()) {
             measuredError
@@ -229,9 +239,9 @@ class MainActivity : Activity() {
         }
     }
     private fun refreshFxPhaseUi() {
-        val error = currentFxPhaseErrorMs()
+        val error = currentFxPhaseMarkerMs()
         fxPhaseCaption?.text = if (error.isFinite()) {
-            String.format(java.util.Locale.US, "MASTER VERDE  •  FX GIALLO  •  %+.0f ms", error)
+            String.format(java.util.Locale.US, "MASTER VERDE  •  FX GIALLO  •  COMPENSAZIONE %+.0f ms", error)
         } else {
             "MASTER VERDE  •  FX GIALLO  •  MISURA…"
         }
