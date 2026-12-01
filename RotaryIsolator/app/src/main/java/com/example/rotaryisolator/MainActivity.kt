@@ -894,7 +894,7 @@ class MainActivity : Activity() {
         bpmPanel.addView(bpmButton, LinearLayout.LayoutParams(dp(if(compactPhone)76 else 90), dp(if(compactPhone)30 else 36)))
         bpmReadout = label("— BPM", if (compactPhone) 8f else 10f, Color.WHITE)
         bpmPanel.addView(bpmReadout, LinearLayout.LayoutParams(0, -1, 1f))
-        bpmBeat = label("●", 30f, Color.rgb(75,85,95))
+        bpmBeat = label("●", 22f, Color.rgb(75,85,95)).apply { includeFontPadding = false }
         titleBar.addView(bpmPanel, LinearLayout.LayoutParams(0, dp(if(compactPhone)34 else 40), 1f))
         titleBar.addView(gearButton(),LinearLayout.LayoutParams(dp(54),dp(if(compactPhone)36 else 42)).apply{leftMargin=dp(5)})
         root.addView(titleBar)
@@ -2129,7 +2129,8 @@ class MainActivity : Activity() {
         
         val fxBeatLamp = TextView(this).apply {
             text = "●"
-            textSize = 30f
+            textSize = 22f
+            includeFontPadding = false
             gravity = Gravity.CENTER
             setTextColor(Color.rgb(75,85,95))
             contentDescription = "FX beat indicator, one flash per full master beat"
