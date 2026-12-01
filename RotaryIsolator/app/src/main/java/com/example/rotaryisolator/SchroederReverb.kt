@@ -488,8 +488,16 @@ internal class SchroederReverb(private val sampleRate: Int) {
         // audibly smears its onset. Update only between handoffs so an active
         // transition never changes duration halfway through.
         if (!delayDivisionSwitch) {
-            delayTransitionLength = (sampleRate * (fxPhasePeriodMs / 1000f * 0.08f))
-                .coerceIn(sampleRate * 0.002f, sampleRate * 0.012f)
+            // Short subdivisions need a tighter handoff: at 1/16, even a
+            // 2 ms crossfade occupies a noticeable part of the complete cycle.
+            // Keep the smoothstep crossfade, but shorten it only for 1/16 and
+            // 1/8; longer divisions retain the established transition curve.
+            val handoffFraction = if (delayDivision <= 1) 0.05f else 0.08f
+            val minimumHandoffMs = if (delayDivision == 0) 1.0f else 1.25f
+            val maximumHandoffMs = if (delayDivision <= 1) 6.0f else 12.0f
+            delayTransitionLength = (sampleRate * (fxPhasePeriodMs / 1000f * handoffFraction))
+                .coerceIn(sampleRate * minimumHandoffMs / 1000f,
+                    sampleRate * maximumHandoffMs / 1000f)
                 .toInt().coerceAtLeast(1)
         }
         val targetFxPhaseOffsetSamples = (
@@ -500,8 +508,15 @@ internal class SchroederReverb(private val sampleRate: Int) {
         // same crossfade that changes the delay tap. Four smoothing time constants
         // fit inside the handoff, avoiding a second audible phase movement afterward.
         // Outside a handoff, retain division-scaled smoothing for steady operation.
-        val steadyPhaseSmoothingSeconds = (fxPhasePeriodMs / 1000f * 0.08f)
-            .coerceIn(0.0015f, 0.025f)
+        // The shortest divisions need phase corrections to settle faster:
+        // the former 1.5 ms minimum consumed over 7% of a 1/16 cycle at
+        // 180 BPM. Use dedicated sub-millisecond response there while keeping
+        // the proven smoothing curve for all other divisions.
+        val steadyPhaseSmoothingSeconds = when (delayDivision) {
+            0 -> 0.00035f
+            1 -> 0.00060f
+            else -> (fxPhasePeriodMs / 1000f * 0.08f).coerceIn(0.0015f, 0.025f)
+        }
         val handoffSeconds = delayTransitionLength.toFloat() / sampleRate
         val fxPhaseSmoothingSeconds = if (delayDivisionSwitch) {
             (handoffSeconds * 0.25f).coerceIn(0.0005f, 0.01f)
