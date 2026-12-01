@@ -233,6 +233,8 @@ class MainActivity : Activity() {
         val halfRange = (period * 0.5f).coerceAtLeast(1f)
         fxPhaseSeek?.let { seek ->
             if (!seek.isPressed) {
+                // Keep the yellow hand exactly on the yellow phase marker.
+                // The marker and thumb share the same signed phase-to-track mapping.
                 seek.progress = (200f - error / halfRange * 200f).roundToInt().coerceIn(0, 400)
                 seek.invalidate()
             }
@@ -1989,14 +1991,11 @@ class MainActivity : Activity() {
             if (corrected < -halfRange) corrected += fullRange
             setCurrentFxPhaseOffsetMs(corrected)
             fxBpmLastBeatIndex = Long.MIN_VALUE
-            phaseJogLastProgress = 200
-            fxPhaseSeek?.let { seek ->
-                android.animation.ValueAnimator.ofInt(seek.progress, 200).apply {
-                    duration = 180L
-                    addUpdateListener { animation -> seek.progress = animation.animatedValue as Int }
-                    start()
-                }
-            }
+            // ALIGN corrects the audible phase against MASTER, then parks
+            // the yellow hand on the resulting yellow marker. It must not
+            // force the hand to the track centre: the compensation can be off-centre.
+            syncFxPhaseSeekToMeasuredPhase()
+            phaseJogLastProgress = fxPhaseSeek?.progress ?: 200
             refreshFxPhaseUi()
             scheduleUpdate()
             fxPhaseSeek?.postDelayed({ refreshFxPhaseUi() }, 220L)
@@ -2260,15 +2259,11 @@ class MainActivity : Activity() {
                     phaseJogLastProgress = bar?.progress ?: 200
                 }
                 override fun onStopTrackingTouch(bar: SeekBar?) {
-                    val seek = bar ?: return
-                    android.animation.ValueAnimator.ofInt(seek.progress, 200).apply {
-                        duration = 170L
-                        addUpdateListener { animation ->
-                            seek.progress = animation.animatedValue as Int
-                        }
-                        start()
-                    }
-                    phaseJogLastProgress = 200
+                    // Do not spring back to centre. Keep the thumb attached to
+                    // the yellow phase marker after the user releases the jog.
+                    syncFxPhaseSeekToMeasuredPhase()
+                    phaseJogLastProgress = bar?.progress ?: 200
+                    save()
                 }
             })
         }
@@ -2389,9 +2384,7 @@ class MainActivity : Activity() {
                     // copied from the previously selected division.
                     delayDivision = index
                     phaseJogLastProgress = 200
-                    fxPhaseSeek?.progress = 200
-                    fxPhaseSeek?.invalidate()
-                    fxPhaseSeek?.invalidate()
+                    syncFxPhaseSeekToMeasuredPhase()
                     refreshFxPhaseUi()
                     fxBpmLastBeatIndex = Long.MIN_VALUE
                     paintDivisionButtons()
