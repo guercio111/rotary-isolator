@@ -230,9 +230,9 @@ class MainActivity : Activity() {
     private fun refreshFxPhaseUi() {
         val error = currentFxPhaseMarkerMs()
         fxPhaseCaption?.text = if (error.isFinite()) {
-            String.format(java.util.Locale.US, "TARGET FX %+.0f ms  •  MANINA = FASE ATTUALE", error)
+            String.format(java.util.Locale.US, "MASTER VERDE  •  FX GIALLO  •  MISURA %+.0f ms", error)
         } else {
-            "TARGET FX  •  IN ATTESA DELLA MISURA…"
+            "MASTER VERDE  •  FX GIALLO  •  MISURA…"
         }
         fxPhaseSeek?.invalidate()
     }
@@ -2132,18 +2132,20 @@ class MainActivity : Activity() {
             contentDescription = "FX beat indicator, one flash per full master beat"
         }
         fxBpmBeat = fxBeatLamp
+        // Reference layout: TAP and ALIGN share the upper row; the two beat
+        // lamps and BPM readout remain to their right. Keep this geometry intact.
         delayTop.addView(tapButton, LinearLayout.LayoutParams(dp(48), dp(46)).apply { leftMargin = dp(4); rightMargin = dp(2) })
-        delayTop.addView(bpmBeat, LinearLayout.LayoutParams(dp(40), dp(40)).apply { rightMargin = dp(2) })
-        delayTop.addView(fxBeatLamp, LinearLayout.LayoutParams(dp(40), dp(40)).apply { rightMargin = dp(4) })
+        delayTop.addView(autoCenterButton, LinearLayout.LayoutParams(dp(48), dp(46)).apply { leftMargin = dp(2); rightMargin = dp(4) })
+        delayTop.addView(bpmBeat, LinearLayout.LayoutParams(dp(28), dp(28)).apply { rightMargin = dp(2) })
+        delayTop.addView(fxBeatLamp, LinearLayout.LayoutParams(dp(28), dp(28)).apply { rightMargin = dp(4) })
         delayTop.addView(bpmLabel, LinearLayout.LayoutParams(0, dp(46), 1f))
         delayControls.addView(delayTop, LinearLayout.LayoutParams(-1, 0, 1.25f))
         val clockControlRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
         }
-        // Keep ALIGN beside LOCK in the same row, with its own non-overlapping
-        // slot. It must never sit directly above/under LOCK as a separate layer.
-        listOf(autoButton, lockButton, autoCenterButton, phaseBackButton, phaseForwardButton, skipBeatButton, resetButton).forEachIndexed { index, control ->
+        // Original control order: AUTO, LOCK, phase arrows, SKIP, RST.
+        listOf(autoButton, lockButton, phaseBackButton, phaseForwardButton, skipBeatButton, resetButton).forEachIndexed { index, control ->
             clockControlRow.addView(control, LinearLayout.LayoutParams(0, dp(34), 1f).apply {
                 if (index > 0) leftMargin = dp(3)
             })
