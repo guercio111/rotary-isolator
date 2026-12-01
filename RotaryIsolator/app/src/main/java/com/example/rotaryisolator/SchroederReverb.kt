@@ -108,7 +108,9 @@ private class BeatPhaseLockedLoop(private val sampleRate: Int) {
         // Bounded phase trim is fed into the existing fractional-delay smoother.
         // It is intentionally limited to 8% of the selected cycle.
         val maximumTrim = divisionPeriodMs * 0.08f
-        val targetTrim = (phaseError * divisionPeriodMs).coerceIn(-maximumTrim, maximumTrim)
+        // A positive phase error means the local FX phase is behind MASTER;
+        // reduce the read delay (negative trim) to bring the repeat forward.
+        val targetTrim = (-phaseError * divisionPeriodMs).coerceIn(-maximumTrim, maximumTrim)
         phaseCorrectionMs += (targetTrim - phaseCorrectionMs) * 0.18f
         return true
     }
