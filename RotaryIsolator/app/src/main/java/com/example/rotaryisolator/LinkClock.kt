@@ -34,7 +34,7 @@ internal object LinkClock {
         val phaseChanged = masterPhaseMs != lastPhaseMs
         if (phaseChanged || nowElapsedRealtimeNs - lastNativeUpdateNs >= 100_000_000L) {
             val updated = try {
-                nativeUpdate(bpm.toDouble(), masterPhaseMs, nowElapsedRealtimeNs)
+                nativeUpdate(bpm.toDouble(), masterPhaseMs)
             } catch (_: Throwable) {
                 false
             }
