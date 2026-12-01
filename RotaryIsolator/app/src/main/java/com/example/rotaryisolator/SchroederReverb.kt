@@ -572,7 +572,7 @@ internal class SchroederReverb(private val sampleRate: Int) {
         // Phase trim from the clock arrows is applied to the audible delay
         // read head as well as the beat lamps; the transition below crossfades it.
         val nominalBeatPeriodMs = 60000f / delayBpm.coerceIn(60f, 180f)
-        val pllActive = if (!delayManualMode && delayDivision <= 1 && masterPeriodMs > 0f) {
+        val pllActive = if (!delayManualMode && delayDivision in 0..9 && masterPeriodMs > 0f) {
             beatPhaseLoop.update(
                 masterPhaseMs, masterPeriodMs, masterTimestampMs,
                 masterNowMs, count, beatFraction
@@ -581,8 +581,9 @@ internal class SchroederReverb(private val sampleRate: Int) {
             beatPhaseLoop.reset()
             false
         }
-        // The DPLL follows the validated MASTER phase locally. Its tiny period
-        // correction is confined to this Beat FX delay; MASTER BPM is untouched.
+        // The DPLL follows the validated MASTER phase locally for all ten rhythmic
+        // divisions. Each selected division uses its own cycle length; MASTER BPM
+        // and the validated AUTO/LOCK clock remain untouched.
         val beatPeriodMs = if (pllActive) {
             beatPhaseLoop.divisionPeriodMs / beatFraction
         } else {
