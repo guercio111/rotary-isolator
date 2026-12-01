@@ -12,7 +12,7 @@ add_library(frequalizer_link SHARED
 
 target_include_directories(frequalizer_link PRIVATE
     "${ABLETON_LINK_ROOT}/include"
-    "${ABLETON_LINK_ROOT}/modules/asio-standalone/asio/include"
+    "${ABLETON_LINK_ROOT}/modules/asio-standalone/include"
 )
 
 target_compile_definitions(frequalizer_link PRIVATE
