@@ -14,6 +14,106 @@ import kotlin.math.sin
  * replaces the audible parallel-comb character of the previous experiment.
  * Input and output all-pass diffusion soften the onset and merge the late tail.
  */
+
+/**
+ * Division-aware digital phase-locked loop for the Beat FX delay.
+ *
+ * The existing validated BPM engine remains the sole clock detector. This
+ * controller only follows its measured phase/period and supplies a gently
+ * corrected local division period plus a bounded phase-error trim to the DSP.
+ * It runs on the audio thread, allocates nothing per block, and never changes
+ * the MASTER BPM or its AUTO/LOCK state.
+ */
+private class BeatPhaseLockedLoop(private val sampleRate: Int) {
+    var divisionPeriodMs = 500f
+        private set
+    var phaseCorrectionMs = 0f
+        private set
+
+    private var localPhase = 0f
+    private var phaseIntegral = 0f
+    private var activeDivisionFraction = 0f
+    private var initialized = false
+
+    fun reset() {
+        divisionPeriodMs = 500f
+        phaseCorrectionMs = 0f
+        localPhase = 0f
+        phaseIntegral = 0f
+        activeDivisionFraction = 0f
+        initialized = false
+    }
+
+    fun update(
+        masterPhaseMs: Long,
+        masterPeriodMs: Float,
+        masterTimestampMs: Long,
+        nowMs: Long,
+        blockFrames: Int,
+        divisionFraction: Float
+    ): Boolean {
+        if (masterPhaseMs <= 0L || masterTimestampMs <= 0L ||
+            masterPeriodMs !in 333.0f..1000.0f ||
+            divisionFraction <= 0f || blockFrames <= 0 ||
+            nowMs < masterTimestampMs || nowMs - masterTimestampMs > 250L) {
+            reset()
+            return false
+        }
+
+        val referenceDivisionMs = masterPeriodMs * divisionFraction
+        if (!referenceDivisionMs.isFinite() || referenceDivisionMs < 1f) {
+            reset()
+            return false
+        }
+
+        // Express the MASTER beat phase in the selected FX division's cycle.
+        var masterPositionMs =
+            ((masterTimestampMs - masterPhaseMs).toDouble() % referenceDivisionMs.toDouble()).toFloat()
+        if (masterPositionMs < 0f) masterPositionMs += referenceDivisionMs
+        val measuredPhase = (masterPositionMs / referenceDivisionMs).coerceIn(0f, 1f)
+
+        val divisionChanged = abs(activeDivisionFraction - divisionFraction) > 0.000001f
+        if (!initialized || divisionChanged) {
+            divisionPeriodMs = referenceDivisionMs
+            localPhase = measuredPhase
+            phaseIntegral = 0f
+            phaseCorrectionMs = 0f
+            activeDivisionFraction = divisionFraction
+            initialized = true
+            return true
+        }
+
+        val blockMs = blockFrames * 1000f / sampleRate.coerceAtLeast(1)
+        if (!blockMs.isFinite() || blockMs <= 0f) return false
+
+        // NCO: advance the local phase using the period currently being tracked.
+        localPhase += blockMs / divisionPeriodMs.coerceAtLeast(1f)
+        localPhase -= kotlin.math.floor(localPhase.toDouble()).toFloat()
+
+        // Phase detector: shortest signed phase error in cycles.
+        var phaseError = measuredPhase - localPhase
+        phaseError -= kotlin.math.floor((phaseError + 0.5f).toDouble()).toFloat()
+        if (abs(phaseError) < 0.003f) phaseError = 0f
+
+        // Type-II PI loop. The integral term corrects persistent frequency drift;
+        // the proportional term recovers phase without abrupt delay jumps.
+        val dtSeconds = (blockMs / 1000f).coerceIn(0f, 0.1f)
+        phaseIntegral = (phaseIntegral + phaseError * 0.035f * dtSeconds)
+            .coerceIn(-0.015f, 0.015f)
+        val frequencyCorrection = (phaseError * 0.16f + phaseIntegral)
+            .coerceIn(-0.02f, 0.02f)
+        val targetPeriod = referenceDivisionMs / (1f + frequencyCorrection)
+        divisionPeriodMs += (targetPeriod - divisionPeriodMs) * 0.12f
+
+        // Bounded phase trim is fed into the existing fractional-delay smoother.
+        // It is intentionally limited to 8% of the selected cycle.
+        val maximumTrim = divisionPeriodMs * 0.08f
+        val targetTrim = (phaseError * divisionPeriodMs).coerceIn(-maximumTrim, maximumTrim)
+        phaseCorrectionMs += (targetTrim - phaseCorrectionMs) * 0.18f
+        return true
+    }
+}
+
 internal class SchroederReverb(private val sampleRate: Int) {
     private class AllPass(delay: Int, private val coefficient: Float) {
         private val data = FloatArray(delay.coerceAtLeast(1))
@@ -162,6 +262,7 @@ internal class SchroederReverb(private val sampleRate: Int) {
     // A separate, low-feedback quarter-note echo return. The reverb network
     // above is left unchanged so a zero delay setting is bit-for-bit equivalent.
     private val delayBuffer = FloatArray(sampleRate * 34)
+    private val beatPhaseLoop = BeatPhaseLockedLoop(sampleRate)
     private var delayWriteIndex = 0
     // FX phase trim is applied to the incoming send before it enters the
     // feedback loop. The feedback tap itself keeps its exact beat period.
@@ -280,6 +381,7 @@ internal class SchroederReverb(private val sampleRate: Int) {
         smoothedReverbDamping = exp((-2.0 * PI * 14000.0 / sampleRate).toFloat())
         delayBuffer.fill(0f)
         delayWriteIndex = 0
+        beatPhaseLoop.reset()
         delayResetRequested = false
         delayResetFadeOutRemaining = 0
         delayResetFadeInRemaining = 0
@@ -368,7 +470,11 @@ internal class SchroederReverb(private val sampleRate: Int) {
         reverbColorPercent: Int = 50,
         delaySyncOffsetMs: Float = 0f,
         fxPhaseOffsetMs: Float = 0f,
-        reverbBeatPercent: Int = 50
+        reverbBeatPercent: Int = 50,
+        masterPhaseMs: Long = 0L,
+        masterPeriodMs: Float = 0f,
+        masterTimestampMs: Long = 0L,
+        masterNowMs: Long = 0L
     ) {
         if (delayResetRequested) {
             delayResetRequested = false
@@ -463,7 +569,23 @@ internal class SchroederReverb(private val sampleRate: Int) {
             .coerceIn(0.001f, 1f)
         // Phase trim from the clock arrows is applied to the audible delay
         // read head as well as the beat lamps; the transition below crossfades it.
-        val beatPeriodMs = 60000f / delayBpm.coerceIn(60f, 180f)
+        val nominalBeatPeriodMs = 60000f / delayBpm.coerceIn(60f, 180f)
+        val pllActive = if (!delayManualMode && masterPeriodMs > 0f) {
+            beatPhaseLoop.update(
+                masterPhaseMs, masterPeriodMs, masterTimestampMs,
+                masterNowMs, count, beatFraction
+            )
+        } else {
+            beatPhaseLoop.reset()
+            false
+        }
+        // The DPLL follows the validated MASTER phase locally. Its tiny period
+        // correction is confined to this Beat FX delay; MASTER BPM is untouched.
+        val beatPeriodMs = if (pllActive) {
+            beatPhaseLoop.divisionPeriodMs / beatFraction
+        } else {
+            nominalBeatPeriodMs
+        }
         // Output-latency phase correction is expressed in the selected FX
         // cycle for every division. Wrap to the nearest equivalent phase rather
         // than clamping long subdivisions or leaving short ones uncorrected.
@@ -500,8 +622,10 @@ internal class SchroederReverb(private val sampleRate: Int) {
                     sampleRate * maximumHandoffMs / 1000f)
                 .toInt().coerceAtLeast(1)
         }
+        val dpllPhaseOffsetMs = if (pllActive) beatPhaseLoop.phaseCorrectionMs else 0f
+        val effectiveFxPhaseOffsetMs = fxPhaseOffsetMs + dpllPhaseOffsetMs
         val targetFxPhaseOffsetSamples = (
-            fxPhaseOffsetMs.coerceIn(-fxPhasePeriodMs * 0.49f, fxPhasePeriodMs * 0.49f) *
+            effectiveFxPhaseOffsetMs.coerceIn(-fxPhasePeriodMs * 0.49f, fxPhasePeriodMs * 0.49f) *
                 sampleRate / 1000f
         )
         // During a division handoff, settle the new phase correction within the
