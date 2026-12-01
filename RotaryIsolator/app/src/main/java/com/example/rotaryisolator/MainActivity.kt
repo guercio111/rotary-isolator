@@ -86,6 +86,7 @@ class MainActivity : Activity() {
     @Volatile private var bpmLastBeatIndex = Long.MIN_VALUE
     @Volatile private var fxBpmLastBeatIndex = Long.MIN_VALUE
     private var fxPhaseSeek: SeekBar? = null
+    private var delayTimeDial: RotaryControl? = null
     private var reverbPowerControl: TextView? = null
     private var delayPowerControl: TextView? = null
     private var reverbSendControl: RotaryControl? = null
@@ -2335,7 +2336,6 @@ class MainActivity : Activity() {
             })
         }
 
-        var delayTimeDial: RotaryControl? = null
         val modeRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
