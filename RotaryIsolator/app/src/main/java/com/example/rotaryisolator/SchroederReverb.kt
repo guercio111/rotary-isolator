@@ -216,12 +216,19 @@ internal class SchroederReverb(private val sampleRate: Int) {
     // A clock re-sync must discard repeats created under the previous phase.
     // The request is consumed only by the audio thread, never by the UI thread.
     @Volatile private var delayResetRequested = false
+    @Volatile private var fullResetRequested = false
     private val delayResetFadeSamples = (sampleRate * 0.008f).toInt().coerceAtLeast(1)
     private var delayResetFadeOutRemaining = 0
     private var delayResetFadeInRemaining = 0
 
     fun requestDelayReset() {
         delayResetRequested = true
+    }
+
+    // The full reset is consumed on the audio thread so Reverb and Delay
+    // histories are cleared without racing the DSP worker.
+    fun requestFullReset() {
+        fullResetRequested = true
     }
 
     private fun readDelayTap(delaySamples: Float): Float {
@@ -370,6 +377,10 @@ internal class SchroederReverb(private val sampleRate: Int) {
         fxPhaseOffsetMs: Float = 0f,
         reverbBeatPercent: Int = 50
     ) {
+        if (fullResetRequested) {
+            fullResetRequested = false
+            clear()
+        }
         if (delayResetRequested) {
             delayResetRequested = false
             delayResetFadeOutRemaining = delayResetFadeSamples
