@@ -149,6 +149,7 @@ jobs:
           p.write_text(s)
           print("Configured unique applicationId: com.example.rotaryisolator.layoutdraft")
           PY
+      # Gate the experimental APK on the corresponding-frame latency tests.
       - name: Test frame latency math
         run: |
           mkdir -p /tmp/frequalizer-latency-tests
