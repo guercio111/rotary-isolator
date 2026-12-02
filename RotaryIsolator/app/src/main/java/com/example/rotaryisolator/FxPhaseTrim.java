@@ -75,6 +75,13 @@ public final class FxPhaseTrim {
     public synchronized void nudgeAbsolute(int index, boolean manual, double autoMs, double deltaMs) {
         setAbsolute(index, manual, autoMs, absoluteMs(index, manual, autoMs) + deltaMs);
     }
+    /** Shared one-beat phase reference; never use a division-wrapped tap.
+     * The estimate is not a measurement of the sound at the speaker. */
+    public synchronized double masterReferenceErrorMs(int index, boolean manual,
+            double autoMs, double measuredLatencyMs, double syncMs, double masterPeriodMs) {
+        double latency = Double.isFinite(measuredLatencyMs) ? measuredLatencyMs : 0.0;
+        return wrap(latency + absoluteMs(index, manual, autoMs) + syncMs, masterPeriodMs);
+    }
     public synchronized double commonMs() { return commonMs; }
     public synchronized boolean isHeld(int index) { return held[index]; }
 

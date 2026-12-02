@@ -65,10 +65,10 @@ public final class BeatEngine {
     }
     public synchronized float getDetectedBpm() { return detectedBpm; }
     public synchronized float getConfidence() { return confidence; }
-    // AUTO phase must wait until the tempo candidate has remained consistent
-    // across several analysis windows, not just reached a momentary confidence peak.
+    // 1174 acquisition threshold: tempo already confirmed by the existing
+    // detector, phase may acquire before eight further confidence windows.
     public synchronized boolean isTempoStable() {
-        return candidateStreak >= 8 && confidence >= 0.45f;
+        return candidateStreak >= 4 && confidence >= 0.30f;
     }
     public synchronized float getClockBpm() {
         return effectiveClockBpm(clockFrozen && lockedBpm > 0f ? lockedBpm : detectedBpm);
@@ -85,77 +85,38 @@ public final class BeatEngine {
     public synchronized boolean sync(long nowMs) {
         if (periodMs <= 0.0 || ringCount < 3) return false;
 
-        // Keep the master beat period fractional instead of rounding it to a
-        // whole FFT hop. A 5.33 ms rounding error otherwise accumulates across
-        // repetitions and weakens phase acquisition, especially at the edges
-        // of the tempo range.
-        double periodFramesExact = periodMs / HOP_MS;
-        int periodFrames = Math.max(2, (int)Math.round(periodFramesExact));
-        // Compare up to four repetitions. At least three are required so one
-        // fill or syncopated accent cannot decide the phase by itself.
-        int cycles = Math.min(4, (int)Math.floor(
-                (ringCount - periodFramesExact - 3.0) / periodFramesExact));
-        if (cycles < 3) return false;
+        int periodFrames = Math.max(2, (int)Math.round(periodMs / HOP_MS));
+        // To compare every phase across a full beat, retain at least two
+        // earlier repetitions in addition to the candidate's current cycle.
+        int cycles = Math.min(4, (ringCount - periodFrames - 3) / periodFrames);
+        if (cycles < 2) return false;
 
-        double[] phaseScores = new double[periodFrames + 1];
         int bestAge = -1;
         double bestScore = Double.NEGATIVE_INFINITY;
-
-        // A centered weighted neighborhood avoids the broad plateaus created
-        // by taking a flat maximum across +/-2 frames.
+        // Test every possible phase within one beat. For each candidate,
+        // accumulate the strongest nearby onset over the previous cycles.
         for (int age = 1; age <= periodFrames; age++) {
             double score = 0.0;
             for (int beat = 0; beat < cycles; beat++) {
-                double targetAge = age + beat * periodFramesExact;
-                double local = 0.50 * atFromNewestInterpolated(targetAge);
-                double weight = 0.50;
-                if (targetAge - 1.0 >= 1.0) {
-                    local += 0.20 * atFromNewestInterpolated(targetAge - 1.0);
-                    weight += 0.20;
+                int targetAge = age + beat * periodFrames;
+                float localPeak = 0f;
+                for (int delta = -2; delta <= 2; delta++) {
+                    int sampleAge = targetAge + delta;
+                    if (sampleAge >= 1 && sampleAge < ringCount - 1) {
+                        localPeak = Math.max(localPeak, atFromNewest(sampleAge));
+                    }
                 }
-                if (targetAge + 1.0 < ringCount - 1) {
-                    local += 0.20 * atFromNewestInterpolated(targetAge + 1.0);
-                    weight += 0.20;
-                }
-                if (targetAge - 2.0 >= 1.0) {
-                    local += 0.05 * atFromNewestInterpolated(targetAge - 2.0);
-                    weight += 0.05;
-                }
-                if (targetAge + 2.0 < ringCount - 1) {
-                    local += 0.05 * atFromNewestInterpolated(targetAge + 2.0);
-                    weight += 0.05;
-                }
-                score += local / weight;
+                score += localPeak;
             }
             score /= cycles;
-            phaseScores[age] = score;
             if (score > bestScore) {
                 bestScore = score;
                 bestAge = age;
             }
         }
 
-        if (bestAge < 0 || bestScore <= 0.0) return false;
-
-        // Parabolic interpolation estimates the onset between 5.33 ms frames.
-        int leftAge = bestAge == 1 ? periodFrames : bestAge - 1;
-        int rightAge = bestAge == periodFrames ? 1 : bestAge + 1;
-        double left = phaseScores[leftAge];
-        double center = phaseScores[bestAge];
-        double right = phaseScores[rightAge];
-        double denominator = left - 2.0 * center + right;
-        double fraction = 0.0;
-        if (Math.abs(denominator) > 1.0e-9) {
-            fraction = 0.5 * (left - right) / denominator;
-            fraction = Math.max(-0.5, Math.min(0.5, fraction));
-        }
-        double phaseAge = bestAge + fraction;
-        // FFT novelty is timestamped when the 1024-sample window is complete,
-        // but its energy/onset estimate is centered half a window earlier.
-        // Remove that fixed analysis-window group delay so AUTO aligns to the
-        // actual musical transient rather than ~10.7 ms after it.
-        long fftCenterDelayMs = Math.round(1000.0 * FFT_SIZE / (2.0 * SAMPLE_RATE));
-        phaseMs = nowMs - Math.round(phaseAge * HOP_MS) - fftCenterDelayMs;
+        if (bestAge < 0 || bestScore <= 0f) return false;
+        phaseMs = nowMs - Math.round(bestAge * HOP_MS);
         locked = true;
         return true;
     }

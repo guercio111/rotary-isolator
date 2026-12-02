@@ -177,6 +177,8 @@ jobs:
           java -cp /tmp/frequalizer-latency-tests com.example.rotaryisolator.FxPhaseTrimTest
           javac -cp /tmp/frequalizer-latency-tests -d /tmp/frequalizer-latency-tests tests/CausalBeatTest.java
           java -cp /tmp/frequalizer-latency-tests com.example.rotaryisolator.CausalBeatTest
+          javac -cp /tmp/frequalizer-latency-tests -d /tmp/frequalizer-latency-tests RotaryIsolator/app/src/main/java/com/example/rotaryisolator/BeatEngine.java tests/LegacyAcquisitionTest.java
+          java -cp /tmp/frequalizer-latency-tests com.example.rotaryisolator.LegacyAcquisitionTest
 
       - name: Measure real DSP impulse response
         run: |

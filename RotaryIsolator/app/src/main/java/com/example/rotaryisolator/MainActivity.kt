@@ -139,6 +139,7 @@ class MainActivity : Activity() {
     @Volatile private var delayTapBpm = 120f
     @Volatile private var delayBpmCorrection = 0f
     @Volatile private var autoBpmEnabled = false
+    private var autoArmedByAnalyzer = false
     @Volatile private var delaySyncOffsetMs = 0f
     // Non-held divisions share the same absolute phase correction. HOLD snapshots it.
     private val fxPhaseTrim = FxPhaseTrim()
@@ -1400,6 +1401,10 @@ class MainActivity : Activity() {
     private fun startBpmAnalyzer() {
         if (bpmAnalyzerOn) return
         bpmAnalyzerOn = true
+        // Explicit BPM START should also acquire the clock for beat FX.
+        autoArmedByAnalyzer = !autoBpmEnabled
+        autoBpmEnabled = true
+        paintAutoBpmButton()
         bpmLastBeatIndex = Long.MIN_VALUE
         bpmUiLastUpdate = 0L
         validatedBeatEngine.reset()
@@ -1422,6 +1427,11 @@ class MainActivity : Activity() {
 
     private fun stopBpmAnalyzer() {
         bpmAnalyzerOn = false
+        if (autoArmedByAnalyzer) {
+            autoArmedByAnalyzer = false
+            autoBpmEnabled = false
+            paintAutoBpmButton()
+        }
         bpmButton?.text = "BPM START"
         bpmButton?.background = android.graphics.drawable.GradientDrawable().apply { cornerRadius = dp(6).toFloat(); setColor(Color.rgb(38,105,70)); setStroke(dp(1), colorDelay) }
         bpmReadout?.text = "— BPM"
@@ -1452,7 +1462,7 @@ class MainActivity : Activity() {
         // Wait for a stable tempo estimate, then align once to the same onset
         // engine used by the main clock. Never run a second independent detector.
         if (autoBpmEnabled && !delayClockLocked && !autoPhaseSynced && detected > 0f &&
-            period > 0.0 && confidence >= 0.45f && validatedBeatEngine.isTempoStable()) {
+            period > 0.0 && confidence >= 0.30f && validatedBeatEngine.isTempoStable()) {
             autoPhaseSynced = validatedBeatEngine.sync(nowMs)
             phase = validatedBeatEngine.getPhaseMs()
             period = validatedBeatEngine.getPeriodMs()
@@ -1469,14 +1479,15 @@ class MainActivity : Activity() {
             // The FX lamp follows its own phase reference. The master phase and
             // period remain untouched; only this visual FX phase includes the
             // independent manual trim.
-            // The FX indicator is a phase reference, not an effect-division
-            // indicator: it must always flash once per full master beat.
+            // The two lamps represent the shared one-beat clocks, not the
+            // division-wrapped output tap. A wrapped correction can differ
+            // by e.g. half a master beat without being an audio timing error.
+            // Report the requested reference, not a physical speaker measurement.
             val fxPeriodMs = period.toFloat().coerceAtLeast(1f)
-            val fxPhaseDelay = if (fxOutputLatencyMs.isFinite()) {
-                fxOutputLatencyMs + fxAppliedPhaseDelayMs + delaySyncOffsetMs
-            } else {
-                currentFxPhaseOffsetMs()
-            }
+            val fxPhaseDelay = fxPhaseTrim.masterReferenceErrorMs(
+                delayDivision.coerceIn(0, 9), delayManualMode,
+                fxAutoPhaseCompensationMs.toDouble(), fxOutputLatencyMs.toDouble(),
+                delaySyncOffsetMs.toDouble(), fxPeriodMs.toDouble()).toFloat()
             val fxPhase = phase + fxPhaseDelay.roundToLong()
             val fxBeatIndex = kotlin.math.floor((nowMs - fxPhase).toDouble() / fxPeriodMs).toLong()
             if (fxBpmLastBeatIndex != Long.MIN_VALUE && fxBeatIndex > fxBpmLastBeatIndex) {
@@ -1499,9 +1510,9 @@ class MainActivity : Activity() {
                     }
                 }
             }
-            // The lower FX BPM readout is fed by this exact same detector.
+            // Display actual effect tempo even in manual clock mode.
             handler.post {
-                bpmUiLabel?.text = String.format(java.util.Locale.US, "%.1f", detected)
+                bpmUiLabel?.text = String.format(java.util.Locale.US, "%.1f", delayBpm)
             }
         }
         if (nowMs - bpmUiLastUpdate >= 250L) {
@@ -1849,6 +1860,7 @@ class MainActivity : Activity() {
                 setStroke(dp(1), colorDelay)
             }
             setOnClickListener {
+                autoArmedByAnalyzer = false
                 autoBpmEnabled = false
                 paintAutoBpmButton()
                 delayBpm = registerDelayTap()
@@ -1873,6 +1885,7 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
             paintClockButton(this, autoBpmEnabled)
             setOnClickListener {
+                autoArmedByAnalyzer = false
                 autoBpmEnabled = !autoBpmEnabled
                 if (autoBpmEnabled) {
                     autoBpmHistory.clear()
