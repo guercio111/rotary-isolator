@@ -47,8 +47,10 @@ class MainActivity : Activity() {
 
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
-            val startX = paddingLeft.toFloat() + thumbOffset
-            val endX = width.toFloat() - paddingRight.toFloat() - thumbOffset
+            // AbsSeekBar lays out the thumb center between the paddings
+            // when thumbOffset is exactly half its width.
+            val startX = paddingLeft.toFloat()
+            val endX = width.toFloat() - paddingRight.toFloat()
             if (endX <= startX) return
             val masterX = (startX + endX) * 0.5f
             val centerY = height * 0.5f
@@ -63,10 +65,8 @@ class MainActivity : Activity() {
             // valid monotonic timestamps for both capture and playback streams.
             val phaseErrorMs = currentFxPhaseMarkerMs()
             if (phaseErrorMs.isFinite()) {
-                val fxPeriodMs = currentFxPeriodMs()
-                val fxFraction = (phaseErrorMs / fxPeriodMs).coerceIn(-0.5f, 0.5f)
-                val fxProgress = (100f - fxFraction * 200f).coerceIn(0f, 200f)
-                val fxX = startX + (endX - startX) * (fxProgress / 200f)
+                val fxProgress = FxPhaseTrim.railProgress(phaseErrorMs.toDouble(), fxAutoPhaseCompensationMs.toDouble())
+                val fxX = startX + (endX - startX) * (fxProgress.toFloat() / FxPhaseTrim.RAIL_MAX)
                 canvas.drawLine(fxX, centerY - dp(1), fxX, centerY + markerHalfHeight, fxPaint)
                 dotPaint.color = Color.rgb(255, 190, 45)
                 canvas.drawCircle(fxX, centerY + markerHalfHeight, dp(5).toFloat(), dotPaint)
@@ -176,13 +176,13 @@ class MainActivity : Activity() {
         fxPhaseTrim.offsetMs(index.coerceIn(0, 9), manual, fxAutoPhaseCompensationMs.toDouble(), period.toDouble()).toFloat()
 
     private fun setCurrentFxPhaseOffsetMs(value: Float) {
-        fxPhaseTrim.align(delayDivision.coerceIn(0, 9), delayManualMode,
-            fxAutoPhaseCompensationMs.toDouble(), currentFxPeriodMs().toDouble(), value.toDouble())
+        fxPhaseTrim.setAbsolute(delayDivision.coerceIn(0, 9), delayManualMode,
+            fxAutoPhaseCompensationMs.toDouble(), value.toDouble())
     }
 
     private fun adjustCurrentFxPhaseOffsetMs(deltaMs: Float) {
-        fxPhaseTrim.adjust(delayDivision.coerceIn(0, 9), delayManualMode,
-            fxAutoPhaseCompensationMs.toDouble(), currentFxPeriodMs().toDouble(), deltaMs.toDouble())
+        fxPhaseTrim.nudgeAbsolute(delayDivision.coerceIn(0, 9), delayManualMode,
+            fxAutoPhaseCompensationMs.toDouble(), deltaMs.toDouble())
     }
     private fun currentFxPhaseErrorMs(): Float {
         val latency = fxOutputLatencyMs
@@ -196,29 +196,19 @@ class MainActivity : Activity() {
         if (error < -period * 0.5f) error += period
         return error
     }
-    // The yellow dot is the fixed correction target calculated from the
-    // measured route latency. It must not move when ALIGN changes the jog.
-    // The SeekBar thumb represents the currently applied/requested FX trim.
+    // The yellow target is an absolute transport correction. Never project
+    // either rail marker onto the selected division's repeating cycle.
     private fun currentFxPhaseMarkerMs(): Float {
         val latency = fxOutputLatencyMs
         if (!latency.isFinite()) return Float.NaN
-        val period = currentFxPeriodMs().coerceAtLeast(1f)
-        return wrapFxPhaseOffsetMs(-latency - delaySyncOffsetMs, period)
+        return -latency - delaySyncOffsetMs
     }
-    private fun syncFxPhaseSeekToMeasuredPhase() {
-        // Track the current jog/FX trim with the hand. The yellow target dot is
-        // deliberately independent and stays fixed while the user drags the hand.
-        val period = currentFxPeriodMs().coerceAtLeast(1f)
-        // The yellow marker already represents the complete correction target
-        // (-route latency - delay-sync offset). The hand must use the exact same
-        // phase coordinate as that marker; adding delaySyncOffsetMs here shifts
-        // the hand away from the target and makes ALIGN look/behave incorrect.
-        var handOffset = wrapFxPhaseOffsetMs(currentFxPhaseOffsetMs(), period)
-        if (!handOffset.isFinite()) return
-        val halfRange = (period * 0.5f).coerceAtLeast(1f)
+    private fun syncFxPhaseSeekToMeasuredPhase(force: Boolean = false) {
+        val auto = fxAutoPhaseCompensationMs.toDouble()
+        val hand = fxPhaseTrim.absoluteMs(delayDivision.coerceIn(0, 9), delayManualMode, auto)
         fxPhaseSeek?.let { seek ->
-            if (!seek.isPressed) {
-                seek.progress = (200f - handOffset / halfRange * 200f).roundToInt().coerceIn(0, 400)
+            if (force || !seek.isPressed) {
+                seek.progress = FxPhaseTrim.railProgress(hand, auto)
                 seek.invalidate()
             }
         }
@@ -1867,7 +1857,6 @@ class MainActivity : Activity() {
             }
         }
         var bpmFineSeek: SeekBar? = null
-        var phaseJogLastProgress = 200
         var phaseJogSeek: PhaseMarkerSeekBar? = null
         fun paintClockButton(button: TextView, active: Boolean) {
             button.background = android.graphics.drawable.GradientDrawable().apply {
@@ -1922,7 +1911,7 @@ class MainActivity : Activity() {
                         // LOCK changes only the tempo clock. Keep the FX jog at
                         // its current phase position; never snap it to MASTER green.
                         syncFxPhaseSeekToMeasuredPhase()
-                        phaseJogLastProgress = fxPhaseSeek?.progress ?: phaseJogLastProgress
+
                     }
                     text = if (delayClockLocked) "LOCK ON" else "LOCK"
                     paintClockButton(this, delayClockLocked)
@@ -1932,32 +1921,22 @@ class MainActivity : Activity() {
         }
         lockBpmButton = lockButton
         fun phaseNudge(direction: Float) {
-            if (validatedBeatEngine.getPeriodMs() <= 0.0) return
-            // Arrows and FX PHASE JOG use the same FX period as the DSP/marker.
-            // Do not derive the step from the MASTER detector: AUTO/LOCK can
-            // hold a slightly different effective FX BPM, amplified at the extremes.
-            val fxPeriodMs = currentFxPeriodMs().coerceAtLeast(1f)
-            // Extreme divisions need different jog increments: 1/16 needs
-            // a decisive coarse step; 16 beats needs a much finer step.
-            // Keep the 16-beat arrow step practical: 1/128 of its full cycle
-            // gives a usable correction without requiring hundreds of presses.
-            // 1/16 retains its coarser 4x step because its absolute period is tiny; 16 uses the normal step.
-            val nudgeScale = if (delayDivision == 0) 4f else 1f
-            val stepMs = -fxPeriodMs * direction / 128f * nudgeScale
+            // Same physical correction per click, independent of selected beat
+            // division. Do not disable manual correction while BPM is acquiring.
+            val stepMs = -direction * 2f
             adjustCurrentFxPhaseOffsetMs(stepMs)
             refreshFxPhaseUi()
             // Keep the jog handle locked to the same measured phase used by
             // the yellow FX marker. The requested trim alone can point the hand
             // the wrong way while DSP smoothing/latency is still being applied.
             syncFxPhaseSeekToMeasuredPhase()
-            phaseJogLastProgress = fxPhaseSeek?.progress ?: phaseJogLastProgress
+
             fxBpmLastBeatIndex = Long.MIN_VALUE
             scheduleUpdate()
         }
         fun alignFxPhaseToYellowTarget() {
-            // The yellow marker is the fixed latency-compensation target.
-            // Set the selected division's total phase offset directly to it:
-            // ALIGN moves the hand/audio phase, never the marker or MASTER.
+            // ALIGN uses the absolute transport target, never a modulo-cycle
+            // coordinate. All non-HOLD divisions receive the same correction.
             val target = currentFxPhaseMarkerMs()
             if (!target.isFinite()) {
                 fxPhaseCaption?.text = "ATTENDI MISURA FASE"
@@ -1965,7 +1944,7 @@ class MainActivity : Activity() {
             }
             setCurrentFxPhaseOffsetMs(target)
             syncFxPhaseSeekToMeasuredPhase()
-            phaseJogLastProgress = fxPhaseSeek?.progress ?: phaseJogLastProgress
+
             refreshFxPhaseUi()
             scheduleUpdate()
         }
@@ -2033,7 +2012,7 @@ class MainActivity : Activity() {
                     autoBpmNextBeatMs = phase + period.toLong()
                     bpmLastBeatIndex = Long.MIN_VALUE
                     fxBpmLastBeatIndex = Long.MIN_VALUE
-                    phaseJogLastProgress = 200
+
                     syncFxPhaseSeekToMeasuredPhase()
                     refreshFxPhaseUi()
                     scheduleUpdate()
@@ -2084,8 +2063,8 @@ class MainActivity : Activity() {
                 fxBpmLastBeatIndex = Long.MIN_VALUE
                 bpmLastBeatIndex = Long.MIN_VALUE
                 refreshFxPhaseUi()
-                fxPhaseSeek?.progress = 200
-                phaseJogLastProgress = 200
+                fxPhaseSeek?.progress = FxPhaseTrim.RAIL_MAX / 2
+
                 fxPhaseSeek?.invalidate()
                 bpmReadout?.text = "ATTENDI BPM STABILE"
                 bpmFineSeek?.progress = 100
@@ -2192,53 +2171,41 @@ class MainActivity : Activity() {
         fxPhaseCaption = fxPhaseTitle
         refreshFxPhaseUi()
         phaseJogSeek = PhaseMarkerSeekBar().apply {
-            max = 400
-            contentDescription = "Allineamento fase: riferimento MASTER verde e riferimento FX giallo"
-            progress = 200
-            setPadding(0, 0, 0, 0)
+            max = FxPhaseTrim.RAIL_MAX
+            contentDescription = "Manina: correzione di fase in millisecondi, riferimento FX giallo fisso"
+            progress = max / 2
+            // An explicit neutral thumb, never the default yellow round thumb.
+            // Draw the two markers separately, with the exact same rail mapping.
+            thumbTintList = null
+            thumb = android.graphics.drawable.GradientDrawable().apply {
+                shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+                cornerRadius = dp(3).toFloat()
+                setColor(Color.rgb(235, 238, 241))
+                setStroke(dp(1), Color.rgb(75, 85, 95))
+                setSize(dp(14), dp(18))
+            }
+            thumbOffset = dp(7)
+            setPadding(dp(9), 0, dp(9), 0)
             splitTrack = false
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(bar: SeekBar?, progress: Int, fromUser: Boolean) {
                     if (!fromUser) return
-                    val delta = progress - phaseJogLastProgress
-                    phaseJogLastProgress = progress
-                    val fxPeriodMs = currentFxPeriodMs().coerceAtLeast(1f)
-                    if (fxPeriodMs > 0f && delta != 0) {
-                        // Use the exact period used by the DSP and phase markers.
-                        // Deriving it from the MASTER detector instead can diverge
-                        // from the locked FX BPM, especially at 1/16 and 16 beats.
-                        // The hand is an absolute phase position: full travel spans
-                        // one complete selected FX period,
-                        // matching the phase-marker mapping and the arrow adjustment range.
-                        // Preserve the full-range drag for ordinary divisions.
-                        // At 1/16 use a little more travel per pixel; at 16 beats
-                        // reduce travel per pixel so the marker can be placed precisely.
-                        // The jog track must always span exactly one selected FX
-                        // cycle, matching the phase marker and the +/- half-cycle range.
-                        // Division-specific scaling here made 1/16 wrap twice and
-                        // limited 16-beat travel to only one eighth of its cycle.
-                        val seekScale = 1f
-                        val stepMs = -delta * fxPeriodMs / 400f * seekScale
-                        adjustCurrentFxPhaseOffsetMs(stepMs)
-                        refreshFxPhaseUi()
-                        bar?.invalidate()
-                        fxBpmLastBeatIndex = Long.MIN_VALUE
-                        scheduleUpdate()
-                    }
+                    val auto = fxAutoPhaseCompensationMs.toDouble()
+                    setCurrentFxPhaseOffsetMs(FxPhaseTrim.railPositionMs(progress, auto).toFloat())
+                    refreshFxPhaseUi()
+                    fxBpmLastBeatIndex = Long.MIN_VALUE
+                    scheduleUpdate()
                 }
-                override fun onStartTrackingTouch(bar: SeekBar?) {
-                    phaseJogLastProgress = bar?.progress ?: 200
-                }
+                override fun onStartTrackingTouch(bar: SeekBar?) {}
                 override fun onStopTrackingTouch(bar: SeekBar?) {
-                    // Do not spring back to centre. Keep the thumb attached to
-                    // the yellow phase marker after the user releases the jog.
-                    syncFxPhaseSeekToMeasuredPhase()
-                    phaseJogLastProgress = bar?.progress ?: 200
+                    syncFxPhaseSeekToMeasuredPhase(true)
                     save()
                 }
             })
         }
         fxPhaseSeek = phaseJogSeek
+        syncFxPhaseSeekToMeasuredPhase(true)
         delayControls.addView(fxPhaseTitle, LinearLayout.LayoutParams(-1, dp(15)).apply {
             topMargin = dp(1)
         })
@@ -2348,13 +2315,11 @@ class MainActivity : Activity() {
                     // Keep the TIME pointer on the rhythmic value just selected.
                     delayManualTimePercent = timePercentForBeatDelayMs(fxPeriodMsForDivision(index))
                     delayTimeDial?.setValueExternally(delayManualTimePercent)
-                    // Project the common absolute correction onto the new period,
-                    // unless this division has its own HOLD snapshot.
+                    // Only the DSP projects the shared trim onto the new period.
+                    // The hand and target keep their absolute rail coordinates.
                     delayDivision = index
                     syncFxPhaseSeekToMeasuredPhase()
-                    // Reset the drag delta baseline to the newly selected
-                    // division's actual saved phase position, not the center.
-                    phaseJogLastProgress = fxPhaseSeek?.progress ?: 200
+
                     refreshFxPhaseUi()
                     fxBpmLastBeatIndex = Long.MIN_VALUE
                     paintDivisionButtons()

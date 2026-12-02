@@ -30,6 +30,33 @@ public final class FxPhaseTrim {
         return wrap(autoMs + trim(index, manual), period);
     }
 
+    // The rail is independent of every beat division, including TIME.
+    // Expand only for unusually large calibrated route delays.
+    public static double railHalfRange(double autoMs) {
+        return Math.max(500.0, Math.abs(autoMs) + 250.0);
+    }
+    public static final int RAIL_MAX = 4000;
+    public static int railProgress(double absoluteMs, double autoMs) {
+        double half = railHalfRange(autoMs);
+        return (int)Math.round(Math.max(0, Math.min(RAIL_MAX,
+            RAIL_MAX * 0.5 * (1.0 - absoluteMs / half))));
+    }
+    public static double railPositionMs(int progress, double autoMs) {
+        return railHalfRange(autoMs) * (1.0 - 2.0 * Math.max(0, Math.min(RAIL_MAX, progress)) / RAIL_MAX);
+    }
+    public synchronized double absoluteMs(int index, boolean manual, double autoMs) {
+        return autoMs + trim(index, manual);
+    }
+    public synchronized void setAbsolute(int index, boolean manual, double autoMs, double targetMs) {
+        if (!Double.isFinite(autoMs) || !Double.isFinite(targetMs)) return;
+        double half = railHalfRange(autoMs);
+        double value = Math.max(-half, Math.min(half, targetMs)) - autoMs;
+        if (independent(index, manual)) heldMs[index] = value;
+        else commonMs = value;
+    }
+    public synchronized void nudgeAbsolute(int index, boolean manual, double autoMs, double deltaMs) {
+        setAbsolute(index, manual, autoMs, absoluteMs(index, manual, autoMs) + deltaMs);
+    }
     public synchronized double commonMs() { return commonMs; }
     public synchronized boolean isHeld(int index) { return held[index]; }
 

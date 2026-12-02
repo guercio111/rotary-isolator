@@ -61,6 +61,46 @@ public final class FxPhaseTrimTest {
         close(FxPhaseTrim.wrap(-78.25,500),marker,"marker independent");
         t.align(5,false,-78.25,500,marker);
         close(t.offsetMs(5,false,-78.25,500),marker,"ALIGN");
-        System.out.println("PASS: "+checks+" checks (shared milliseconds, all division pairs, TIME, HOLD, RST, rail edges, fixed marker)");
+        // Production UI uses an absolute rail, not the old cyclic jog API.
+        for(double auto:new double[]{0,-78.25,-320,-1250}) {
+            for(int bpm:new int[]{60,90,120,125,127,128,140,160,180}) {
+                double[] p=periods(bpm);
+                for(int source=0;source<10;source++) {
+                    FxPhaseTrim rail=new FxPhaseTrim();
+                    int initialMarker=FxPhaseTrim.railProgress(auto,auto);
+                    rail.nudgeAbsolute(source,false,auto,2);
+                    rail.nudgeAbsolute(source,false,auto,2);
+                    close(rail.commonMs(),4,"fixed nudge");
+                    int hand=FxPhaseTrim.railProgress(auto+4,auto);
+                    check(hand!=initialMarker,"thumb advances independently");
+                    for(int target=0;target<10;target++) {
+                        close(rail.absoluteMs(target,false,auto),auto+4,"same rail coordinate");
+                        check(FxPhaseTrim.railProgress(rail.absoluteMs(target,false,auto),auto)==hand,"same thumb pixel");
+                        close(rail.offsetMs(target,false,auto,p[target]),FxPhaseTrim.wrap(auto+4,p[target]),"DSP projection");
+                    }
+                    close(rail.absoluteMs(source,true,auto),auto+4,"TIME shares rail");
+                    check(FxPhaseTrim.railProgress(auto,auto)==initialMarker,"unchanged marker");
+                    rail.toggleHold(3);
+                    rail.nudgeAbsolute(5,false,auto,2);
+                    close(rail.absoluteMs(3,false,auto),auto+4,"held absolute");
+                    rail.setAbsolute(3,false,auto,auto+12);
+                    close(rail.absoluteMs(3,false,auto),auto+12,"held drag");
+                    close(rail.commonMs(),6,"hold independent");
+                    rail.toggleHold(3);
+                    close(rail.absoluteMs(3,false,auto),auto+6,"release rejoins");
+                    rail.setAbsolute(source,false,auto,auto);
+                    close(rail.commonMs(),0,"ALIGN absolute");
+                    rail.setAbsolute(source,false,auto,1e9);
+                    close(rail.absoluteMs(source,false,auto),FxPhaseTrim.railHalfRange(auto),"end stop");
+                    rail.nudgeAbsolute(source,false,auto,2);
+                    close(rail.absoluteMs(source,false,auto),FxPhaseTrim.railHalfRange(auto),"no edge jump");
+                    rail.reset();
+                    close(rail.commonMs(),0,"reset rail");
+                }
+            }
+            for(int pos=0;pos<=FxPhaseTrim.RAIL_MAX;pos+=100)
+                check(FxPhaseTrim.railProgress(FxPhaseTrim.railPositionMs(pos,auto),auto)==pos,"rail roundtrip");
+        }
+        System.out.println("PASS: "+checks+" checks (absolute rail, all division pairs, TIME, HOLD, RST, rail edges, fixed marker)");
     }
 }
