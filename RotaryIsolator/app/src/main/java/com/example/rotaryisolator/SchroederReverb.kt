@@ -173,6 +173,9 @@ internal class SchroederReverb(private val sampleRate: Int) {
     private val delayRegenerationEpoch = IntArray(delayBuffer.size)
     private var feedbackEpoch = 1
     private var previousFeedbackEpoch = 1
+    // High-feedback spectral damping belongs only to regenerated audio.
+    // The original send and the first echo retain their established voicing.
+    private var regenerationLowState = 0f
     private var delayWriteIndex = 0
 
     private fun beginFeedbackEpoch() {
@@ -186,6 +189,7 @@ internal class SchroederReverb(private val sampleRate: Int) {
         dubHighPassX = 0f
         dubHighPassY = 0f
         dubFeedbackSoftY = 0f
+        regenerationLowState = 0f
     }
     // FX phase trim is applied to the incoming send before it enters the
     // feedback loop. The feedback tap itself keeps its exact beat period.
@@ -497,6 +501,12 @@ internal class SchroederReverb(private val sampleRate: Int) {
         val dubSendHighPassHz = 45f + tone * 35f
         val dubSendHighPassAlpha = exp((-2.0 * PI * dubSendHighPassHz / sampleRate).toFloat())
         val delayFeedbackToneAlpha = (1f - exp((-2.0 * PI * delayFeedbackToneHz / sampleRate).toFloat()))
+            .coerceIn(0.001f, 1f)
+        // A broad, non-resonant high shelf in the feedback loop only.
+        // TONE still sets the original filters; the added shelf progressively
+        // controls upper-mid accumulation without touching the kick or delay time.
+        val regenerationShelfHz = 1800f + toneResponse * 2200f
+        val regenerationShelfAlpha = (1f - exp((-2.0 * PI * regenerationShelfHz / sampleRate).toFloat()))
             .coerceIn(0.001f, 1f)
         // Phase trim from the clock arrows is applied to the audible delay
         // read head as well as the beat lamps; the transition below crossfades it.
@@ -850,8 +860,18 @@ internal class SchroederReverb(private val sampleRate: Int) {
                 }
                 // Keep headroom in floating point instead of hard-clipping each
                 // feedback write; the return limiter remains the final safety boundary.
+                // Use the already smoothed loop gain so FEEDBACK movement
+                // cannot step the spectral coefficient. SHORT remains unchanged.
+                regenerationLowState += regenerationShelfAlpha *
+                    (feedbackContribution - regenerationLowState)
+                val dampingAmount = if (mode == 0) 0f else {
+                    val loopFraction = smoothedDelayFeedback / (if (mode == 1) 0.90f else 0.86f)
+                    ((loopFraction - 0.35f) / 0.65f).coerceIn(0f, 1f) * 0.50f
+                }
+                val cleanRegeneration = feedbackContribution -
+                    dampingAmount * (feedbackContribution - regenerationLowState)
                 delayBuffer[safeWriteIndex] = delayInput * smoothedDelayInputGain
-                delayRegeneration[safeWriteIndex] = feedbackContribution
+                delayRegeneration[safeWriteIndex] = cleanRegeneration
                 delayRegenerationEpoch[safeWriteIndex] = feedbackEpoch
             } else {
                 // Inactive positions must not expose stale samples after wrap.
