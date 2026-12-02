@@ -51,6 +51,7 @@ fun main() {
         runComparison(mode,division,20)
         val medium=runComparison(mode,division,60)
         val max=runComparison(mode,division,90)
+        println("PROGRESSIVE_LOOP mode=$mode division=$division medium=${medium[1].contentToString()} maxSecond=${max[1].contentToString()} maxThird=${max[2].contentToString()}")
         check(max[0].all{abs(it)<1e-8})
         check(max[1][2] in -5.2..-4.8)
         check(medium[1][2] in -4.7..-0.1)
@@ -59,9 +60,8 @@ fun main() {
         for(k in 1..2){
             check(abs(max[k][0])<0.15)
             check(max[k][1] in -1.7..0.1)
-            if(max[k][3].isFinite())check(max[k][3] in -1.2..0.1)
+            if(max[k][3].isFinite())check(max[k][3] in -1.2..0.1) {"high-band retention mode=$mode beat=$division echo=${k+1} deltaDb=${max[k][3]}"}
         }
-        println("PROGRESSIVE_LOOP mode=$mode division=$division medium=${medium[1].contentToString()} maxSecond=${max[1].contentToString()} maxThird=${max[2].contentToString()}")
         cases++
     }
     runComparison(0,5,90)

@@ -78,10 +78,10 @@ internal class SchroederReverb(private val sampleRate: Int) {
      * boost, moving filter, saturation or additional delay buffer.
      * Unity response at DC and Nyquist leaves the bottom and air intact.
      */
-    private class PresenceCut(sampleRate: Int, gainDb: Double = -3.0) {
+    private class PresenceCut(sampleRate: Int, gainDb: Double = -3.0, q: Double = 0.85) {
         private val a = Math.pow(10.0, gainDb / 40.0)
         private val w = 2.0 * PI * 3200.0.coerceAtMost(sampleRate * 0.4) / sampleRate
-        private val alpha = sin(w) / (2.0 * 0.85)
+        private val alpha = sin(w) / (2.0 * q)
         private val norm = 1.0 / (1.0 + alpha / a)
         private val b0 = ((1.0 + alpha * a) * norm).toFloat()
         private val b1 = (-2.0 * cos(w) * norm).toFloat()
@@ -203,7 +203,7 @@ internal class SchroederReverb(private val sampleRate: Int) {
     // The original send and the first echo retain their established voicing.
     private var regenerationLowState = 0f
     // Additional non-resonant attenuation inside regeneration only.
-    private val feedbackPresenceCut = PresenceCut(sampleRate, -5.0)
+    private val feedbackPresenceCut = PresenceCut(sampleRate, -5.0, 1.15)
     private var delayWriteIndex = 0
 
     private fun beginFeedbackEpoch() {
