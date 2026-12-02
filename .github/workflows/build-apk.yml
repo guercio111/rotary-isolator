@@ -186,6 +186,8 @@ jobs:
           java -Xmx1g -cp /tmp/frequalizer-dsp-test.jar:/tmp/frequalizer-latency-tests com.example.rotaryisolator.DspImpulseTestKt
           kotlinc RotaryIsolator/app/src/main/java/com/example/rotaryisolator/SchroederReverb.kt tests/StationaryTapTest.kt -include-runtime -d /tmp/frequalizer-stationary-test.jar
           java -Xmx1g -jar /tmp/frequalizer-stationary-test.jar
+          kotlinc RotaryIsolator/app/src/main/java/com/example/rotaryisolator/SchroederReverb.kt tests/DelayHistoryIsolationTest.kt -include-runtime -d /tmp/frequalizer-history-test.jar
+          java -Xmx1g -jar /tmp/frequalizer-history-test.jar
 
       - name: Build APK
         run: |

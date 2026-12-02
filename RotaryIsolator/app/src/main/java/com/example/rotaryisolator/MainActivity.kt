@@ -444,11 +444,14 @@ class MainActivity : Activity() {
         delayManualTimePercent = prefs.getFloat("dub_delay_manual_time_percent", 50f).coerceIn(0f,100f)
         prefs.edit().putBoolean("dub_delay_division_v10", true).apply()
         delayMode = prefs.getInt("dub_delay_mode", 2).coerceIn(0,2)
-        delayBpmCorrection = prefs.getFloat("reverb_delay_bpm_correction", 0f).coerceIn(-10f,10f)
+        // Clock corrections belong to the current track/session, never to the
+        // installed APK or the previous recording. Do not restore stale pitch.
+        delayBpmCorrection = 0f
         autoBpmEnabled = false
-        delayBpm = (prefs.all["reverb_delay_bpm"] as? Number)?.toFloat()?.coerceIn(60f,180f) ?: 120f
-        delayTapBpm = prefs.getFloat("reverb_delay_tap_bpm", (delayBpm / (1f + delayBpmCorrection / 100f)).coerceIn(60f,180f)).coerceIn(60f,180f)
-        delayBpm = (delayTapBpm * (1f + delayBpmCorrection / 100f)).coerceIn(60f,180f)
+        delayBpm = 120f
+        delayTapBpm = 120f
+        prefs.edit().remove("reverb_delay_bpm_correction")
+            .remove("reverb_delay_bpm").remove("reverb_delay_tap_bpm").apply()
         selectedBeatFx = prefs.getInt("beat_fx_selected", delayMode).coerceIn(0,2)
         val fadePlusThreeSecondsApplied = prefs.getBoolean("reverb_fade_plus3sec_v1", false)
         reverbFadeMs = (prefs.getInt("reverb_fade_ms", 1400) + if (fadePlusThreeSecondsApplied) 0 else 3000).coerceIn(300, 4000)
@@ -1411,6 +1414,11 @@ class MainActivity : Activity() {
         autoPhaseSynced = false
         delaySyncOffsetMs = 0f
         delayClockLocked = false
+        // BPM START is a fresh acquisition, not a resumption of old track trim.
+        // Preserve the physical route calibration and the user's HOLD snapshots.
+        delayBpmCorrection = 0f
+        bpmFineSeek?.progress = 100
+        parallelReverbProcessor?.requestDelayReset()
         lockBpmButton?.let { button ->
             button.text = "LOCK"
             button.background = android.graphics.drawable.GradientDrawable().apply {
