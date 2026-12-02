@@ -72,6 +72,7 @@ jobs:
           cp RotaryIsolator/app/src/main/java/com/example/rotaryisolator/AudioCaptureForegroundService.kt extracted/RotaryIsolator/app/src/main/java/com/example/rotaryisolator/AudioCaptureForegroundService.kt
           cp RotaryIsolator/app/src/main/java/com/example/rotaryisolator/BeatEngine.java extracted/RotaryIsolator/app/src/main/java/com/example/rotaryisolator/BeatEngine.java
           cp RotaryIsolator/app/src/main/java/com/example/rotaryisolator/FrameLatencyEstimator.java extracted/RotaryIsolator/app/src/main/java/com/example/rotaryisolator/FrameLatencyEstimator.java
+          cp RotaryIsolator/app/src/main/java/com/example/rotaryisolator/StartupLatencyConfirmation.java extracted/RotaryIsolator/app/src/main/java/com/example/rotaryisolator/StartupLatencyConfirmation.java
           cp RotaryIsolator/app/src/main/java/com/example/rotaryisolator/FxPhaseTrim.java extracted/RotaryIsolator/app/src/main/java/com/example/rotaryisolator/FxPhaseTrim.java
           mkdir -p extracted/RotaryIsolator/app/src/main/assets
           cp DESIGNER_DEFAULT_LAYOUT.json extracted/RotaryIsolator/app/src/main/assets/frequalizer-default-tablet-layout.json
@@ -179,6 +180,8 @@ jobs:
           java -cp /tmp/frequalizer-latency-tests com.example.rotaryisolator.CausalBeatTest
           javac -cp /tmp/frequalizer-latency-tests -d /tmp/frequalizer-latency-tests RotaryIsolator/app/src/main/java/com/example/rotaryisolator/BeatEngine.java tests/LegacyAcquisitionTest.java
           java -cp /tmp/frequalizer-latency-tests com.example.rotaryisolator.LegacyAcquisitionTest
+          javac -cp /tmp/frequalizer-latency-tests -d /tmp/frequalizer-latency-tests RotaryIsolator/app/src/main/java/com/example/rotaryisolator/StartupLatencyConfirmation.java tests/StartupLatencyConfirmationTest.java
+          java -cp /tmp/frequalizer-latency-tests com.example.rotaryisolator.StartupLatencyConfirmationTest
 
       - name: Measure real DSP impulse response
         run: |

@@ -147,12 +147,18 @@ class MainActivity : Activity() {
     @Volatile private var fxAutoPhaseCompensationMs = 0f
     private val fxLatencyStateLock = Any()
     @Volatile private var fxLatencyEpoch = 0L
+    // Once the DJ takes ownership, a startup refinement cannot overwrite it.
+    @Volatile private var fxStartupUserOwned = false
+    private fun claimFxStartupPhase() {
+        synchronized(fxLatencyStateLock) { fxStartupUserOwned = true }
+    }
     private fun clearFxLatencyCalibration() {
         synchronized(fxLatencyStateLock) {
             fxLatencyEpoch++
             fxOutputLatencyMs = Float.NaN
             fxAutoPhaseCompensationMs = 0f
             fxStartupPhaseAligned = false
+            fxStartupUserOwned = false
         }
     }
     private var repaintDivisionButtons: (() -> Unit)? = null
@@ -177,11 +183,13 @@ class MainActivity : Activity() {
         fxPhaseTrim.playbackOffsetMs(index.coerceIn(0, 9), manual, fxAutoPhaseCompensationMs.toDouble(), period.toDouble()).toFloat()
 
     private fun setCurrentFxPhaseOffsetMs(value: Float) {
+        claimFxStartupPhase()
         fxPhaseTrim.setAbsolute(delayDivision.coerceIn(0, 9), delayManualMode,
             fxAutoPhaseCompensationMs.toDouble(), value.toDouble())
     }
 
     private fun adjustCurrentFxPhaseOffsetMs(deltaMs: Float) {
+        claimFxStartupPhase()
         fxPhaseTrim.nudgeAbsolute(delayDivision.coerceIn(0, 9), delayManualMode,
             fxAutoPhaseCompensationMs.toDouble(), deltaMs.toDouble())
     }
@@ -1925,6 +1933,7 @@ class MainActivity : Activity() {
                     delayClockLocked = !delayClockLocked
                     validatedBeatEngine.setClockLocked(delayClockLocked)
                     if (delayClockLocked) {
+                        claimFxStartupPhase()
                         // Preserve the phase already aligned by ear/jog and stop
                         // AUTO's pending acquisition from re-syncing it.
                         autoPhaseSynced = true
@@ -2311,6 +2320,7 @@ class MainActivity : Activity() {
         repaintDivisionButtons = { paintDivisionButtons() }
         fun togglePhaseHold(index: Int) {
             // HOLD snapshots the currently shared correction. Release follows common again.
+            claimFxStartupPhase()
             fxPhaseTrim.toggleHold(index)
             paintDivisionButtons()
             refreshFxPhaseUi()
@@ -2919,6 +2929,7 @@ class MainActivity : Activity() {
                 var inputFramesRead = 0L
                 var outputFramesWritten = 0L
                 val latencyEstimator = FrameLatencyEstimator(sampleRate)
+                val startupConfirmation = StartupLatencyConfirmation()
                 var latencyEpoch = fxLatencyEpoch
                 var lastLatencyPoll = 0L
                 var lastLatencyDiagnostic = 0L
@@ -3001,6 +3012,7 @@ class MainActivity : Activity() {
                                     val epoch = fxLatencyEpoch
                                     if (latencyEpoch != epoch) {
                                         latencyEstimator.reset()
+                                        startupConfirmation.reset()
                                         latencyEpoch = epoch
                                     }
                                     val inputStatus = record.getTimestamp(inputTs, android.media.AudioTimestamp.TIMEBASE_MONOTONIC)
@@ -3013,16 +3025,35 @@ class MainActivity : Activity() {
                                         )
                                         val acceptedMs = latencyEstimator.estimateMs()
                                         var newlyAligned = false
+                                        var confirmedMs = Double.NaN
                                         synchronized(fxLatencyStateLock) {
-                                            if (epoch == fxLatencyEpoch && acceptedMs.isFinite() && !fxStartupPhaseAligned) {
-                                                fxAutoPhaseCompensationMs = -acceptedMs.toFloat()
-                                                fxOutputLatencyMs = acceptedMs.toFloat()
-                                                fxStartupPhaseAligned = true
-                                                newlyAligned = true
+                                            if (epoch == fxLatencyEpoch) {
+                                                if (acceptedMs.isFinite() && !fxStartupPhaseAligned) {
+                                                    // Always report a valid measurement. Do not shift
+                                                    // an absolute correction already made by ear.
+                                                    if (!fxStartupUserOwned) {
+                                                        fxAutoPhaseCompensationMs = -acceptedMs.toFloat()
+                                                    }
+                                                    fxOutputLatencyMs = acceptedMs.toFloat()
+                                                    fxStartupPhaseAligned = true
+                                                    newlyAligned = true
+                                                }
+                                                if (fxStartupPhaseAligned) {
+                                                    confirmedMs = startupConfirmation.observe(
+                                                        rawMs, latencyNow,
+                                                        autoBpmEnabled && autoPhaseSynced && !delayClockLocked,
+                                                        fxStartupUserOwned || delayClockLocked,
+                                                        fxOutputLatencyMs.toDouble())
+                                                    if (confirmedMs.isFinite()) {
+                                                        fxAutoPhaseCompensationMs = -confirmedMs.toFloat()
+                                                        fxOutputLatencyMs = confirmedMs.toFloat()
+                                                        newlyAligned = true
+                                                    }
+                                                }
                                             }
                                         }
                                         if (newlyAligned) {
-                                            captureDiag("LATENCY: calibrazione stabile ${acceptedMs}ms; inFrame=${inputTs.framePosition}; outFrame=${outputTs.framePosition}")
+                                            captureDiag("LATENCY: ${if (confirmedMs.isFinite()) "conferma avvio" else "calibrazione iniziale"} ${fxOutputLatencyMs}ms; inFrame=${inputTs.framePosition}; outFrame=${outputTs.framePosition}")
                                             handler.post {
                                                 if (epoch == fxLatencyEpoch && captureRunning) {
                                                     syncFxPhaseSeekToMeasuredPhase()
