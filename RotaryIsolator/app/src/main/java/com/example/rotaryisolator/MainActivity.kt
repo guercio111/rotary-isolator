@@ -233,6 +233,7 @@ class MainActivity : Activity() {
     private var bpmUiLabel: TextView? = null
     private var autoBpmButton: TextView? = null
     private var lockBpmButton: TextView? = null
+    private var bpmFineSeek: SeekBar? = null
     @Volatile private var delayClockLocked = false
     private var lastDelayTapMs = 0L
     private val delayTapIntervals = ArrayDeque<Long>()
@@ -1876,7 +1877,6 @@ class MainActivity : Activity() {
                 save(); scheduleUpdate()
             }
         }
-        var bpmFineSeek: SeekBar? = null
         var phaseJogSeek: PhaseMarkerSeekBar? = null
         fun paintClockButton(button: TextView, active: Boolean) {
             button.background = android.graphics.drawable.GradientDrawable().apply {

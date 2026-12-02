@@ -151,6 +151,11 @@ internal class SchroederReverb(private val sampleRate: Int) {
     // Delay/Echo peaks must never duck the Reverb return.
     private var reverbLimiter = 1f
     private var delayLimiter = 1f
+    // Do not release peak attenuation between successive waveform crests.
+    // The old fast release caused gain modulation of loud regenerated tails.
+    private var delayPeakHoldRemaining = 0
+    private val delayPeakHoldSamples = (sampleRate * 0.035f).toInt().coerceAtLeast(1)
+    private val delayPeakRelease = (1.0 - exp(-1.0 / (sampleRate * 0.18))).toFloat()
     private var smoothedSend = 0f
     private val reverbPreDelayBuffer = FloatArray(sampleRate * 2)
     private var reverbPreDelayWriteIndex = 0
@@ -298,6 +303,7 @@ internal class SchroederReverb(private val sampleRate: Int) {
         lpY = 0f
         reverbLimiter = 1f
         delayLimiter = 1f
+        delayPeakHoldRemaining = 0
         smoothedSend = 0f
         reverbPreDelayBuffer.fill(0f)
         reverbPreDelayWriteIndex = 0
@@ -907,9 +913,22 @@ internal class SchroederReverb(private val sampleRate: Int) {
                 else reverbLimiter + (1f - reverbLimiter) * 0.002f
 
             val delayMagnitude = abs(delayReturn)
-            val delayTargetGain = if (delayMagnitude > 0.90f) 0.90f / delayMagnitude else 1f
-            delayLimiter = if (delayTargetGain < delayLimiter) delayTargetGain
-                else delayLimiter + (1f - delayLimiter) * 0.002f
+            // Independent, peak-held gain control for the delay return.
+            // Retain original gain below the ceiling, with no delay-line
+            // modulation, no change to the regeneration coefficient and no
+            // additional audio latency. Use headroom below the final clamp
+            // so loud repeats do not repeatedly hit the hard boundary.
+            val delayCeiling = 0.85f
+            val delayTargetGain = if (delayMagnitude > delayCeiling) delayCeiling / delayMagnitude else 1f
+            if (delayTargetGain < delayLimiter) {
+                delayLimiter = delayTargetGain
+                delayPeakHoldRemaining = delayPeakHoldSamples
+            } else if (delayPeakHoldRemaining > 0) {
+                delayPeakHoldRemaining--
+            } else {
+                delayLimiter = minOf(delayTargetGain,
+                    delayLimiter + (1f - delayLimiter) * delayPeakRelease)
+            }
 
             // Same final headroom boundary as Build 907.
             val safe = (reverbReturn * reverbLimiter + delayReturn * delayLimiter)

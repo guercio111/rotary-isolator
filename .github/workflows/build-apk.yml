@@ -188,6 +188,8 @@ jobs:
           java -Xmx1g -jar /tmp/frequalizer-stationary-test.jar
           kotlinc RotaryIsolator/app/src/main/java/com/example/rotaryisolator/SchroederReverb.kt tests/DelayHistoryIsolationTest.kt -include-runtime -d /tmp/frequalizer-history-test.jar
           java -Xmx1g -jar /tmp/frequalizer-history-test.jar
+          kotlinc RotaryIsolator/app/src/main/java/com/example/rotaryisolator/SchroederReverb.kt tests/HighFeedbackTailTest.kt -include-runtime -d /tmp/frequalizer-tail-test.jar
+          java -Xmx1g -jar /tmp/frequalizer-tail-test.jar
 
       - name: Build APK
         run: |
