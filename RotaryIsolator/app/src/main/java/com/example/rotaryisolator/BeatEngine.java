@@ -13,6 +13,8 @@ public final class BeatEngine {
     private static final float HOP_MS = 1000f * HOP / SAMPLE_RATE;
 
     private final float[] novelty = new float[RING_SIZE];
+    // Separate low-frequency attack evidence used ONLY for phase acquisition.
+    private final float[] kickNovelty = new float[RING_SIZE];
     private final float[] sampleWindow = new float[FFT_SIZE];
     private final float[] previousMagnitude = new float[FFT_SIZE / 2 + 1];
     private final float[] real = new float[FFT_SIZE];
@@ -98,6 +100,9 @@ public final class BeatEngine {
         if (cycles < 3) return false;
 
         double[] phaseScores = new double[periodFrames + 1];
+        double[] kickScores = new double[periodFrames + 1];
+        int bestKickAge = -1;
+        double bestKickScore = 0.0;
         int bestAge = -1;
         double bestScore = Double.NEGATIVE_INFINITY;
 
@@ -129,6 +134,16 @@ public final class BeatEngine {
             }
             score /= cycles;
             phaseScores[age] = score;
+            double kickScore = 0.0;
+            for (int b = 0; b < cycles; b++) {
+                kickScore += weightedKickAt(age + b * periodFramesExact);
+            }
+            kickScore /= cycles;
+            kickScores[age] = kickScore;
+            if (kickScore > bestKickScore) {
+                bestKickScore = kickScore;
+                bestKickAge = age;
+            }
             if (score > bestScore) {
                 bestScore = score;
                 bestAge = age;
@@ -136,6 +151,34 @@ public final class BeatEngine {
         }
 
         if (bestAge < 0 || bestScore <= 0.0) return false;
+
+        // A persistent kick distinguishes the beat from a repeating hi-hat
+        // or clap in the half-beat position. Use it as a phase discriminator,
+        // not as a second tempo detector. Choose the broadband attack close
+        // to the kick, because its leading transient can precede sub-bass rise.
+        if (bestKickAge > 0 && bestKickScore >= 0.20) {
+            int rivalAge = 1 + Math.floorMod(bestKickAge - 1
+                    + (int)Math.round(periodFramesExact * 0.5), periodFrames);
+            int supportedBeats = 0;
+            for (int b = 0; b < cycles; b++) {
+                if (weightedKickAt(bestKickAge + b * periodFramesExact)
+                        >= Math.max(0.10, bestKickScore * 0.25)) supportedBeats++;
+            }
+            if (supportedBeats >= 3 &&
+                    bestKickScore >= 1.6 * Math.max(0.001, kickScores[rivalAge])) {
+                int supportedAge = -1;
+                double supportedScore = -1.0;
+                for (int age = 1; age <= periodFrames; age++) {
+                    double distance = Math.abs(age - bestKickAge);
+                    distance = Math.min(distance, Math.abs(periodFramesExact - distance));
+                    if (distance <= 4.0 && phaseScores[age] > supportedScore) {
+                        supportedScore = phaseScores[age];
+                        supportedAge = age;
+                    }
+                }
+                if (supportedAge > 0 && supportedScore > 0.0) bestAge = supportedAge;
+            }
+        }
 
         // Parabolic interpolation estimates the onset between 5.33 ms frames.
         int leftAge = bestAge == 1 ? periodFrames : bestAge - 1;
@@ -224,11 +267,13 @@ public final class BeatEngine {
         fft(real, imag);
 
         double lowFlux = 0, midFlux = 0, highFlux = 0;
+        double kickFlux = 0;
         double lowEnergy = 0, midEnergy = 0, highEnergy = 0;
         for (int k = 1; k <= FFT_SIZE / 2; k++) {
             float mag = (float)Math.sqrt(real[k] * real[k] + imag[k] * imag[k]);
             float rise = Math.max(0f, mag - previousMagnitude[k]);
             previousMagnitude[k] = mag;
+            if (k <= 3) kickFlux += rise;
             if (k <= 8) { lowFlux += rise; lowEnergy += mag; }
             else if (k <= 64) { midFlux += rise; midEnergy += mag; }
             else if (k <= 220) { highFlux += rise; highEnergy += mag; }
@@ -240,6 +285,7 @@ public final class BeatEngine {
         float onset = (float)(0.55 * low + 1.00 * mid + 0.75 * high);
         onset = (float)Math.log1p(Math.max(0.0, onset));
         novelty[ringWrite] = onset;
+        kickNovelty[ringWrite] = (float)Math.log1p(kickFlux);
         ringWrite = (ringWrite + 1) % RING_SIZE;
         if (ringCount < RING_SIZE) ringCount++;
     }
@@ -391,6 +437,25 @@ public final class BeatEngine {
         int index = ringWrite - 1 - age;
         while (index < 0) index += RING_SIZE;
         return novelty[index];
+    }
+
+    private double kickAt(double age) {
+        double bounded = Math.max(0.0, Math.min(ringCount - 1.0, age));
+        int lo = (int)Math.floor(bounded);
+        int hi = Math.min(ringCount - 1, lo + 1);
+        int i = Math.floorMod(ringWrite - 1 - lo, RING_SIZE);
+        int j = Math.floorMod(ringWrite - 1 - hi, RING_SIZE);
+        double f = bounded - lo;
+        return kickNovelty[i] * (1.0 - f) + kickNovelty[j] * f;
+    }
+
+    private double weightedKickAt(double age) {
+        double sum = 0.50 * kickAt(age), weight = 0.50;
+        if (age - 1.0 >= 1.0) { sum += 0.20 * kickAt(age - 1.0); weight += 0.20; }
+        if (age + 1.0 < ringCount - 1) { sum += 0.20 * kickAt(age + 1.0); weight += 0.20; }
+        if (age - 2.0 >= 1.0) { sum += 0.05 * kickAt(age - 2.0); weight += 0.05; }
+        if (age + 2.0 < ringCount - 1) { sum += 0.05 * kickAt(age + 2.0); weight += 0.05; }
+        return sum / weight;
     }
 
     /** Linear interpolation keeps multi-beat phase scoring on the fractional-hop clock. */

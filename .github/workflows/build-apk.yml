@@ -175,6 +175,8 @@ jobs:
           java -cp /tmp/frequalizer-latency-tests com.example.rotaryisolator.FrameLatencyEstimatorTest
           javac -d /tmp/frequalizer-latency-tests RotaryIsolator/app/src/main/java/com/example/rotaryisolator/FxPhaseTrim.java tests/FxPhaseTrimTest.java
           java -cp /tmp/frequalizer-latency-tests com.example.rotaryisolator.FxPhaseTrimTest
+          javac -d /tmp/frequalizer-latency-tests RotaryIsolator/app/src/main/java/com/example/rotaryisolator/BeatEngine.java tests/BeatEnginePhaseTest.java
+          java -cp /tmp/frequalizer-latency-tests com.example.rotaryisolator.BeatEnginePhaseTest
 
       - name: Build APK
         run: |

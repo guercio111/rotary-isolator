@@ -1501,7 +1501,9 @@ class MainActivity : Activity() {
             }
             // The lower FX BPM readout is fed by this exact same detector.
             handler.post {
-                bpmUiLabel?.text = String.format(java.util.Locale.US, "%.1f", detected)
+                // The lower readout must show the actual DSP tempo. With
+                // AUTO and LOCK off it can differ from the detector above.
+                bpmUiLabel?.text = String.format(java.util.Locale.US, "%.1f", delayBpm)
             }
         }
         if (nowMs - bpmUiLastUpdate >= 250L) {
@@ -1921,9 +1923,9 @@ class MainActivity : Activity() {
         }
         lockBpmButton = lockButton
         fun phaseNudge(direction: Float) {
-            // Same physical correction per click, independent of selected beat
-            // division. Do not disable manual correction while BPM is acquiring.
-            val stepMs = -direction * 2f
+            // 1/16 gets finer control; every adjustment still updates the same
+            // absolute shared correction, not a division-specific percentage.
+            val stepMs = -direction * (if (!delayManualMode && delayDivision == 0) 0.5f else 2f)
             adjustCurrentFxPhaseOffsetMs(stepMs)
             refreshFxPhaseUi()
             // Keep the jog handle locked to the same measured phase used by
@@ -2175,17 +2177,10 @@ class MainActivity : Activity() {
             // Keep the original semantic ID: saved Designer layout coordinates depend on it.
             contentDescription = "Allineamento fase: riferimento MASTER verde e riferimento FX giallo"
             progress = max / 2
-            // An explicit neutral thumb, never the default yellow round thumb.
-            // Draw the two markers separately, with the exact same rail mapping.
-            thumbTintList = null
-            thumb = android.graphics.drawable.GradientDrawable().apply {
-                shape = android.graphics.drawable.GradientDrawable.RECTANGLE
-                cornerRadius = dp(3).toFloat()
-                setColor(Color.rgb(235, 238, 241))
-                setStroke(dp(1), Color.rgb(75, 85, 95))
-                setSize(dp(14), dp(18))
-            }
-            thumbOffset = dp(7)
+            // Restore the original native thumb in yellow. Keep the saved
+            // semantic ID, existing padding, parent dimensions and rail mapping.
+            thumbTintList = android.content.res.ColorStateList.valueOf(Color.rgb(255, 190, 45))
+            thumbOffset = ((thumb?.intrinsicWidth ?: dp(14)).coerceAtLeast(0)) / 2
             setPadding(dp(9), 0, dp(9), 0)
             splitTrack = false
             layoutDirection = View.LAYOUT_DIRECTION_LTR
