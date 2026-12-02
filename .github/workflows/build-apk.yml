@@ -151,6 +151,23 @@ jobs:
           print("Configured unique applicationId: com.example.rotaryisolator.layoutdraft")
           PY
       # Gate the experimental APK on the corresponding-frame latency tests.
+      - name: Verify phase fader layout identity
+        run: |
+          python3 - <<'PY'
+          import json, re
+          from pathlib import Path
+          source = Path("RotaryIsolator/app/src/main/java/com/example/rotaryisolator/MainActivity.kt").read_text()
+          match = re.search(r'phaseJogSeek = PhaseMarkerSeekBar\(\)\.apply \{.*?contentDescription = "([^"]+)"', source, re.S)
+          assert match, "Phase fader description missing"
+          expected = "Allineamento fase: riferimento MASTER verde e riferimento FX giallo"
+          assert match.group(1) == expected, "Phase fader identity changed"
+          key = "element_desc_" + re.sub(r"[^a-z0-9]+", "_", expected.lower()).strip("_")
+          profiles = json.loads(Path("DESIGNER_DEFAULT_LAYOUT.json").read_text())["profiles"]
+          for profile in ("tablet_landscape", "tablet_portrait"):
+              assert key in profiles[profile], "Missing saved fader coordinates: " + profile
+          print("PASS: original phase fader identity and both tablet placements")
+          PY
+
       - name: Test frame latency math
         run: |
           mkdir -p /tmp/frequalizer-latency-tests
