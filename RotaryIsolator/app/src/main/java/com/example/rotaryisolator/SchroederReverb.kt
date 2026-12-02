@@ -73,6 +73,32 @@ internal class SchroederReverb(private val sampleRate: Int) {
         fun clear() { z1 = 0f; z2 = 0f }
     }
 
+    /**
+     * Fixed, broad presence cut for the wet delay return only. No resonant
+     * boost, moving filter, saturation or additional delay buffer.
+     * Unity response at DC and Nyquist leaves the bottom and air intact.
+     */
+    private class PresenceCut(sampleRate: Int) {
+        private val a = Math.pow(10.0, -3.0 / 40.0)
+        private val w = 2.0 * PI * 3200.0.coerceAtMost(sampleRate * 0.4) / sampleRate
+        private val alpha = sin(w) / (2.0 * 0.85)
+        private val norm = 1.0 / (1.0 + alpha / a)
+        private val b0 = ((1.0 + alpha * a) * norm).toFloat()
+        private val b1 = (-2.0 * cos(w) * norm).toFloat()
+        private val b2 = ((1.0 - alpha * a) * norm).toFloat()
+        private val a1 = b1
+        private val a2 = ((1.0 - alpha / a) * norm).toFloat()
+        private var z1 = 0f
+        private var z2 = 0f
+        fun process(input: Float): Float {
+            val y = b0 * input + z1
+            z1 = b1 * input - a1 * y + z2
+            z2 = b2 * input - a2 * y
+            return y
+        }
+        fun clear() { z1 = 0f; z2 = 0f }
+    }
+
     private class LinkwitzRileySplit(sampleRate: Int, cutoffHz: Float) {
         private val low1 = Biquad(sampleRate, cutoffHz, false)
         private val low2 = Biquad(sampleRate, cutoffHz, false)
@@ -218,6 +244,7 @@ internal class SchroederReverb(private val sampleRate: Int) {
     // wait for the full new beat interval.
     private var delayDivisionSwitch = false
     private var delayToneState = 0f
+    private val delayPresenceCut = PresenceCut(sampleRate)
     private var delayFeedbackToneState = 0f
     // Dub shares the single beat-locked read head. Its identity comes from
     // progressively colored feedback, not parallel time-offset taps.
@@ -331,6 +358,7 @@ internal class SchroederReverb(private val sampleRate: Int) {
         activeDelayDivision = -1
         delayDivisionSwitch = false
         delayToneState = 0f
+        delayPresenceCut.clear()
         delayFeedbackToneState = 0f
         activeDelayMode = -1
         dubHighPassX = 0f
@@ -894,6 +922,7 @@ internal class SchroederReverb(private val sampleRate: Int) {
                     previousFeedbackEpoch = feedbackEpoch
                     delayWriteIndex = 0
                     delayToneState = 0f
+                    delayPresenceCut.clear()
                     delayFeedbackToneState = 0f
                     dubHighPassX = 0f
                     dubHighPassY = 0f
@@ -922,7 +951,8 @@ internal class SchroederReverb(private val sampleRate: Int) {
             // All three voicings use the same beat-locked output tap and
             // nominal return calibration. Dub's filtered regeneration supplies
             // its character without summed offset taps or output gain boosts.
-            val delayReturn = delayToneState * smoothedDelayMix * 1.28f *
+            val cleanDelayTone = delayPresenceCut.process(delayToneState)
+            val delayReturn = cleanDelayTone * smoothedDelayMix * 1.28f *
                 smoothedDelayOutputGain * delayResetGain
 
             // Restore Build 907's proven independent return limiters.

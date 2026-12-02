@@ -195,6 +195,8 @@ jobs:
           java -Xmx1g -jar /tmp/frequalizer-tail-test.jar
           kotlinc RotaryIsolator/app/src/main/java/com/example/rotaryisolator/SchroederReverb.kt tests/CleanRegenerationTest.kt -include-runtime -d /tmp/frequalizer-clean-regeneration.jar
           java -Xmx1g -jar /tmp/frequalizer-clean-regeneration.jar
+          kotlinc RotaryIsolator/app/src/main/java/com/example/rotaryisolator/SchroederReverb.kt tests/Baseline1508Processor.kt tests/PresenceCutTest.kt -include-runtime -d /tmp/frequalizer-presence-test.jar
+          java -Xmx1g -jar /tmp/frequalizer-presence-test.jar
 
       - name: Build APK
         run: |
