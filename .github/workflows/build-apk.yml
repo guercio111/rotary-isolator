@@ -199,6 +199,8 @@ jobs:
           java -Xmx1g -jar /tmp/frequalizer-presence-test.jar
           kotlinc RotaryIsolator/app/src/main/java/com/example/rotaryisolator/SchroederReverb.kt tests/Baseline1509Processor.kt tests/ProgressiveFeedbackTest.kt -include-runtime -d /tmp/frequalizer-progressive-feedback.jar
           java -Xmx1g -jar /tmp/frequalizer-progressive-feedback.jar
+          kotlinc RotaryIsolator/app/src/main/java/com/example/rotaryisolator/SchroederReverb.kt tests/InstantEffectSwitchTest.kt -include-runtime -d /tmp/frequalizer-instant-mode.jar
+          java -Xmx1g -jar /tmp/frequalizer-instant-mode.jar
 
       - name: Build APK
         run: |

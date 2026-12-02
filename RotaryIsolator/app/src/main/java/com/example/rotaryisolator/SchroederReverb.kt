@@ -195,6 +195,9 @@ internal class SchroederReverb(private val sampleRate: Int) {
     // Preserve original send history independently of regeneration. A new
     // division must never regenerate echoes made under the previous interval.
     private val delayBuffer = FloatArray(sampleRate * 34)
+    // Keep both original-send voicings warm. Switching to or from DUB can
+    // immediately read the correct send history, even on a 16-beat tap.
+    private val dubDirectBuffer = FloatArray(delayBuffer.size)
     private val delayRegeneration = FloatArray(delayBuffer.size)
     private val delayRegenerationEpoch = IntArray(delayBuffer.size)
     private var feedbackEpoch = 1
@@ -252,6 +255,10 @@ internal class SchroederReverb(private val sampleRate: Int) {
     // Dub shares the single beat-locked read head. Its identity comes from
     // progressively colored feedback, not parallel time-offset taps.
     private var activeDelayMode = -1
+    private var previousDelayMode = -1
+    private var modeSmoothingRemaining = 0
+    private val modeSmoothingSamples = (sampleRate * 0.016f).toInt().coerceAtLeast(1)
+    private val modeParameterSmoothing = (1.0 - exp(-1.0 / (sampleRate * 0.004))).toFloat()
     private var dubHighPassX = 0f
     private var dubHighPassY = 0f
     // Additional gentle low-pass in the Dub feedback path removes upper-mid
@@ -287,7 +294,10 @@ internal class SchroederReverb(private val sampleRate: Int) {
         delayResetRequested = true
     }
 
-    private fun readDelayTap(delaySamples: Float, epoch: Int = feedbackEpoch): Float {
+    private fun readDelayTap(delaySamples: Float, epoch: Int = feedbackEpoch): Float =
+        readDelayTap(delaySamples, epoch, activeDelayMode)
+
+    private fun readDelayTap(delaySamples: Float, epoch: Int, mode: Int): Float {
         // Use Double for circular-buffer position math. Float loses sub-sample
         // precision near this 1,632,000-sample buffer boundary and can round a
         // negative wrapped position up to exactly size, causing index == size.
@@ -297,9 +307,10 @@ internal class SchroederReverb(private val sampleRate: Int) {
         val indexA = position.toInt().coerceIn(0, size - 1)
         val fraction = (position - indexA.toDouble()).toFloat().coerceIn(0f, 1f)
         val indexB = if (indexA >= size - 1) 0 else indexA + 1
-        val a = delayBuffer[indexA] +
+        val direct = if (mode == 2) dubDirectBuffer else delayBuffer
+        val a = direct[indexA] +
             if (delayRegenerationEpoch[indexA] == epoch) delayRegeneration[indexA] else 0f
-        val b = delayBuffer[indexB] +
+        val b = direct[indexB] +
             if (delayRegenerationEpoch[indexB] == epoch) delayRegeneration[indexB] else 0f
         return a + (b - a) * fraction
     }
@@ -345,6 +356,7 @@ internal class SchroederReverb(private val sampleRate: Int) {
         smoothedReverbFilterHz = 14000f
         smoothedReverbDamping = exp((-2.0 * PI * 14000.0 / sampleRate).toFloat())
         delayBuffer.fill(0f)
+        dubDirectBuffer.fill(0f)
         beginFeedbackEpoch()
         previousFeedbackEpoch = feedbackEpoch
         delayWriteIndex = 0
@@ -364,6 +376,8 @@ internal class SchroederReverb(private val sampleRate: Int) {
         delayPresenceCut.clear()
         delayFeedbackToneState = 0f
         activeDelayMode = -1
+        previousDelayMode = -1
+        modeSmoothingRemaining = 0
         dubHighPassX = 0f
         dubHighPassY = 0f
         dubFeedbackSoftY = 0f
@@ -454,15 +468,15 @@ internal class SchroederReverb(private val sampleRate: Int) {
         // Three deliberately contrasting Beat FX voicings. The beat division
         // and clock remain shared, while feedback, spectral character and return
         // level make each mode audibly distinct.
-        val mode = delayMode.coerceIn(0, 2)
-        // Each voicing starts with a clean delay history. A short fade clears
-        // the previous mode at silence, preventing its repeats from leaking
-        // into the newly selected effect without touching the master clock.
-        if (activeDelayMode != -1 && activeDelayMode != mode) {
-            delayResetFadeOutRemaining = delayResetFadeSamples
-            delayResetFadeInRemaining = 0
+        val requestedMode = delayMode.coerceIn(0, 2)
+        // A mode change is a live handoff, not a destructive RST.
+        // Keep the latest request queued while a click-safe handoff finishes.
+        if (activeDelayMode == -1) {
+            activeDelayMode = requestedMode
+            previousDelayMode = requestedMode
         }
-        activeDelayMode = mode
+        val mode = if (delayDivisionSwitch) activeDelayMode else requestedMode
+        val modeChanged = mode != activeDelayMode
         // FEEDBACK is continuous and independent from TIME. At zero the
         // feedback path is exactly silent: the delay produces one repeat only.
         // Each voicing has its own monotonic response and a bounded maximum,
@@ -610,7 +624,7 @@ internal class SchroederReverb(private val sampleRate: Int) {
         val fxPhaseDelaySmoothing =
             (1.0 - exp(-1.0 / (sampleRate * fxPhaseSmoothingSeconds))).toFloat()
         val requestedDivision = delayDivision.coerceIn(0, 9)
-        if (requestedDivision != activeDelayDivision) {
+        if (requestedDivision != activeDelayDivision || modeChanged) {
             // Beat-division changes are discrete. If another handoff is already
             // running, queue the newest target instead of restarting mid-fade:
             // restarting would jump the gain and create an audible thump.
@@ -629,6 +643,9 @@ internal class SchroederReverb(private val sampleRate: Int) {
                 // Keep the old regenerated tail ONLY on the fading old tap.
                 // New feedback is generated solely from this division's history.
                 beginFeedbackEpoch()
+                previousDelayMode = activeDelayMode
+                activeDelayMode = mode
+                if (modeChanged) modeSmoothingRemaining = modeSmoothingSamples
                 fixedPhaseHandoff = causalLongBeat || activeDelayDivision >= 5
                 if (fixedPhaseHandoff) {
                     previousHandoffPhaseSamples = smoothedFxPhaseOffsetSamples
@@ -662,6 +679,7 @@ internal class SchroederReverb(private val sampleRate: Int) {
                 // A tempo/phase adjustment within one division is not a new
                 // feedback session. Both taps may use the same history.
                 previousFeedbackEpoch = feedbackEpoch
+                previousDelayMode = activeDelayMode
                 // A phase-only correction must not bypass the tempo debounce.
                 delayTransitionToSamples = if (intervalChanged) targetDelaySamples else delayTransitionFromSamples
                 delayTransitionPosition = 0
@@ -774,16 +792,22 @@ internal class SchroederReverb(private val sampleRate: Int) {
             smoothedSend += (sendTarget - smoothedSend) * sendSmoothing
             smoothedReverbPreDelaySamples += (targetPreDelaySamples - smoothedReverbPreDelaySamples) * preDelaySmoothing
             smoothedDelayMix += (delayTarget - smoothedDelayMix) * delayMixSmoothing
+            // Fast voicing response only for a discrete mode change. Ordinary
+            // FEEDBACK/TONE knob smoothing is still exactly the 1511 curve.
+            val voicingSmoothing = if (modeSmoothingRemaining > 0) {
+                modeSmoothingRemaining--
+                modeParameterSmoothing
+            } else delayParameterSmoothing
             smoothedDelayFeedback +=
-                (modeFeedback - smoothedDelayFeedback) * delayParameterSmoothing
+                (modeFeedback - smoothedDelayFeedback) * voicingSmoothing
             smoothedDelayInputGain +=
                 (delayInputGain - smoothedDelayInputGain) * delayParameterSmoothing
             smoothedDelayToneAlpha +=
-                (delayToneAlpha - smoothedDelayToneAlpha) * delayParameterSmoothing
+                (delayToneAlpha - smoothedDelayToneAlpha) * voicingSmoothing
             smoothedDelayFeedbackToneAlpha +=
-                (delayFeedbackToneAlpha - smoothedDelayFeedbackToneAlpha) * delayParameterSmoothing
+                (delayFeedbackToneAlpha - smoothedDelayFeedbackToneAlpha) * voicingSmoothing
             smoothedDelayOutputGain +=
-                (targetModeOutputGain - smoothedDelayOutputGain) * delayParameterSmoothing
+                (targetModeOutputGain - smoothedDelayOutputGain) * voicingSmoothing
             val safePreDelayWrite = Math.floorMod(reverbPreDelayWriteIndex, reverbPreDelayBuffer.size)
             reverbPreDelayBuffer[safePreDelayWrite] = if (freeze || !inputEnabled) 0f else lpY * smoothedSend
             var preDelayRead = (safePreDelayWrite.toDouble() - smoothedReverbPreDelaySamples.toDouble()) % reverbPreDelayBuffer.size.toDouble()
@@ -823,12 +847,12 @@ internal class SchroederReverb(private val sampleRate: Int) {
             val phaseOffsetSamples = smoothedFxPhaseOffsetSamples
             val transitionProgress = (delayTransitionPosition.toFloat() / delayTransitionLength).coerceIn(0f, 1f)
             val transitionBlend = transitionProgress * transitionProgress * (3f - 2f * transitionProgress)
-            val oldFeedbackTap = readDelayTap(delayTransitionFromSamples, previousFeedbackEpoch)
+            val oldFeedbackTap = readDelayTap(delayTransitionFromSamples, previousFeedbackEpoch, previousDelayMode)
             val newFeedbackTap = readDelayTap(delayTransitionToSamples, feedbackEpoch)
             val oldPhaseSamples = if (fixedPhaseHandoff) previousHandoffPhaseSamples else phaseOffsetSamples
             val oldOutputTap = readDelayTap(
                 (delayTransitionFromSamples + oldPhaseSamples).coerceIn(1f, (delayBuffer.size - 2).toFloat()),
-                previousFeedbackEpoch
+                previousFeedbackEpoch, previousDelayMode
             )
             val newOutputTap = readDelayTap(
                 (delayTransitionToSamples + phaseOffsetSamples).coerceIn(1f, (delayBuffer.size - 2).toFloat())
@@ -852,6 +876,7 @@ internal class SchroederReverb(private val sampleRate: Int) {
                 delayDivisionSwitch = false
                 fixedPhaseHandoff = false
                 previousFeedbackEpoch = feedbackEpoch
+                previousDelayMode = activeDelayMode
             }
             // Signed phase trim affects only the audible read tap. Feedback uses
             // the unshifted tap, preserving the exact selected repeat interval.
@@ -865,15 +890,12 @@ internal class SchroederReverb(private val sampleRate: Int) {
             // history; while OFF the read clock may advance but the buffer is
             // never rewritten or regenerated.
             if (delayEnabled) {
-                val delayInput = if (mode == 2) {
-                    val highPassed = dubSendHighPassAlpha *
-                        (dubSendHighPassY + x - dubSendHighPassX)
-                    dubSendHighPassX = x
-                    dubSendHighPassY = highPassed
-                    highPassed
-                } else {
-                    x
-                }
+                // Run the existing DUB send high-pass continuously, even
+                // in SHORT/LONG. No new filtering on their original send.
+                val dubInput = dubSendHighPassAlpha *
+                    (dubSendHighPassY + x - dubSendHighPassX)
+                dubSendHighPassX = x
+                dubSendHighPassY = dubInput
                 val feedbackContribution = if (mode == 2) {
                     // One beat-locked tap only. Dub's voice is created by
                     // the colored feedback path, never by parallel delay heads.
@@ -910,13 +932,15 @@ internal class SchroederReverb(private val sampleRate: Int) {
                     val amount = ((loopFraction - 0.35f) / 0.65f).coerceIn(0f, 1f)
                     amount * amount * (3f - 2f * amount)
                 }
-                delayBuffer[safeWriteIndex] = delayInput * smoothedDelayInputGain
+                delayBuffer[safeWriteIndex] = x * smoothedDelayInputGain
+                dubDirectBuffer[safeWriteIndex] = dubInput * smoothedDelayInputGain
                 delayRegeneration[safeWriteIndex] = cleanRegeneration +
                     presenceBlend * (filteredRegeneration - cleanRegeneration)
                 delayRegenerationEpoch[safeWriteIndex] = feedbackEpoch
             } else {
                 // Inactive positions must not expose stale samples after wrap.
                 delayBuffer[safeWriteIndex] = 0f
+                dubDirectBuffer[safeWriteIndex] = 0f
                 delayRegenerationEpoch[safeWriteIndex] = 0
             }
             delayWriteIndex = if (safeWriteIndex + 1 >= delayBuffer.size) 0 else safeWriteIndex + 1
@@ -931,8 +955,11 @@ internal class SchroederReverb(private val sampleRate: Int) {
                     // Flush both the feedback echo and its phase-history buffer
                     // at silence. Reverb state and the selected FX settings stay intact.
                     delayBuffer.fill(0f)
+                    dubDirectBuffer.fill(0f)
                     beginFeedbackEpoch()
                     previousFeedbackEpoch = feedbackEpoch
+                    previousDelayMode = activeDelayMode
+                    modeSmoothingRemaining = 0
                     delayWriteIndex = 0
                     delayToneState = 0f
                     delayPresenceCut.clear()
