@@ -2172,7 +2172,8 @@ class MainActivity : Activity() {
         refreshFxPhaseUi()
         phaseJogSeek = PhaseMarkerSeekBar().apply {
             max = FxPhaseTrim.RAIL_MAX
-            contentDescription = "Manina: correzione di fase in millisecondi, riferimento FX giallo fisso"
+            // Keep the original semantic ID: saved Designer layout coordinates depend on it.
+            contentDescription = "Allineamento fase: riferimento MASTER verde e riferimento FX giallo"
             progress = max / 2
             // An explicit neutral thumb, never the default yellow round thumb.
             // Draw the two markers separately, with the exact same rail mapping.
