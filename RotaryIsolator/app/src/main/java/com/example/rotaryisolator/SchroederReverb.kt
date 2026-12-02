@@ -78,8 +78,8 @@ internal class SchroederReverb(private val sampleRate: Int) {
      * boost, moving filter, saturation or additional delay buffer.
      * Unity response at DC and Nyquist leaves the bottom and air intact.
      */
-    private class PresenceCut(sampleRate: Int) {
-        private val a = Math.pow(10.0, -3.0 / 40.0)
+    private class PresenceCut(sampleRate: Int, gainDb: Double = -3.0) {
+        private val a = Math.pow(10.0, gainDb / 40.0)
         private val w = 2.0 * PI * 3200.0.coerceAtMost(sampleRate * 0.4) / sampleRate
         private val alpha = sin(w) / (2.0 * 0.85)
         private val norm = 1.0 / (1.0 + alpha / a)
@@ -202,6 +202,8 @@ internal class SchroederReverb(private val sampleRate: Int) {
     // High-feedback spectral damping belongs only to regenerated audio.
     // The original send and the first echo retain their established voicing.
     private var regenerationLowState = 0f
+    // Additional non-resonant attenuation inside regeneration only.
+    private val feedbackPresenceCut = PresenceCut(sampleRate, -5.0)
     private var delayWriteIndex = 0
 
     private fun beginFeedbackEpoch() {
@@ -216,6 +218,7 @@ internal class SchroederReverb(private val sampleRate: Int) {
         dubHighPassY = 0f
         dubFeedbackSoftY = 0f
         regenerationLowState = 0f
+        feedbackPresenceCut.clear()
     }
     // FX phase trim is applied to the incoming send before it enters the
     // feedback loop. The feedback tap itself keeps its exact beat period.
@@ -898,8 +901,18 @@ internal class SchroederReverb(private val sampleRate: Int) {
                 }
                 val cleanRegeneration = feedbackContribution -
                     dampingAmount * (feedbackContribution - regenerationLowState)
+                // Warm the fixed filter even at low feedback. Use the existing
+                // smoothed loop coefficient to avoid abrupt spectral changes.
+                // No modification of the original send, delay taps, or timing.
+                val filteredRegeneration = feedbackPresenceCut.process(cleanRegeneration)
+                val presenceBlend = if (mode == 0) 0f else {
+                    val loopFraction = smoothedDelayFeedback / (if (mode == 1) 0.90f else 0.86f)
+                    val amount = ((loopFraction - 0.35f) / 0.65f).coerceIn(0f, 1f)
+                    amount * amount * (3f - 2f * amount)
+                }
                 delayBuffer[safeWriteIndex] = delayInput * smoothedDelayInputGain
-                delayRegeneration[safeWriteIndex] = cleanRegeneration
+                delayRegeneration[safeWriteIndex] = cleanRegeneration +
+                    presenceBlend * (filteredRegeneration - cleanRegeneration)
                 delayRegenerationEpoch[safeWriteIndex] = feedbackEpoch
             } else {
                 // Inactive positions must not expose stale samples after wrap.

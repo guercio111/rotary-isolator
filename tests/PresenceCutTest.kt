@@ -56,9 +56,14 @@ fun main() {
                 if(ref<10000)Double.NaN else 20*log10(hypot(s[0],s[1])/ref)
             }
             if(db[0].isFinite())check(abs(db[0])<0.15) {"bass body altered: "+db.contentToString()}
-            if(db[1].isFinite())check(db[1] in -0.65..0.1) {"lower mids altered: "+db.contentToString()}
-            if(db[2].isFinite())check(db[2] in -3.2..-2.8) {"presence attenuation: "+db.contentToString()}
-            if(db[3].isFinite())check(db[3] in -0.45..0.1) {"air removed: "+db.contentToString()}
+            if(db[1].isFinite())check(db[1] in (if(k==0||mode==0) -0.65 else -1.6)..0.1) {"lower mids altered: "+db.contentToString()}
+            if(db[2].isFinite()) {
+                // First repeat and SHORT retain the 1509 return EQ exactly.
+                // High-feedback later repeats additionally use loop damping.
+                if(k==0||mode==0)check(db[2] in -3.2..-2.8) {"presence attenuation: "+db.contentToString()}
+                else check(db[2] in -8.3..-2.8) {"regenerated presence attenuation: "+db.contentToString()}
+            }
+            if(db[3].isFinite())check(db[3] in (if(k==0||mode==0) -0.45 else -1.0)..0.1) {"air removed: "+db.contentToString()}
             if(mask==7)check(db.all{it.isFinite()}) {"full-band spectrum missing"}
             println("PRESENCE_COMPARE mode=$mode mask=$mask feedback=$fb echo=${k+1} deltaDb=${db.contentToString()}")
             cases++
