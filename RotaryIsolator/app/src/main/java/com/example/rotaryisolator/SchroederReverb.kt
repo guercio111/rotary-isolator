@@ -467,7 +467,7 @@ internal class SchroederReverb(private val sampleRate: Int) {
         // Output-latency phase correction is expressed in the selected FX
         // cycle for every division. Wrap to the nearest equivalent phase rather
         // than clamping long subdivisions or leaving short ones uncorrected.
-        val fxPhasePeriodMs = beatPeriodMs * beatFraction
+        val fxPhasePeriodMs = if (delayManualMode) delayManualTimeMs.coerceIn(30f, if (mode == 0) 500f else 8000f) else beatPeriodMs * beatFraction
         var divisionSyncOffsetMs = delaySyncOffsetMs % fxPhasePeriodMs
         if (divisionSyncOffsetMs > fxPhasePeriodMs * 0.5f) divisionSyncOffsetMs -= fxPhasePeriodMs
         if (divisionSyncOffsetMs < -fxPhasePeriodMs * 0.5f) divisionSyncOffsetMs += fxPhasePeriodMs
@@ -501,7 +501,7 @@ internal class SchroederReverb(private val sampleRate: Int) {
                 .toInt().coerceAtLeast(1)
         }
         val targetFxPhaseOffsetSamples = (
-            fxPhaseOffsetMs.coerceIn(-fxPhasePeriodMs * 0.49f, fxPhasePeriodMs * 0.49f) *
+            fxPhaseOffsetMs.coerceIn(-fxPhasePeriodMs * 0.5f, fxPhasePeriodMs * 0.5f) *
                 sampleRate / 1000f
         )
         // During a division handoff, settle the new phase correction within the

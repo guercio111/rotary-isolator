@@ -108,10 +108,10 @@ class MainActivity : Activity() {
     // while LONG and DUB retain the established wide range. Beat divisions remain
     // on their original full 1/16..16 scale and are not restricted by this range.
     private fun manualDelayMaxMs(mode: Int = delayMode): Float = if (mode == 0) 500f else 8000f
-    private fun manualDelayTimeMs(): Float {
-        val maximum = manualDelayMaxMs()
-        return if (delayManualTimePercent <= 0f) 30f
-        else 30f * (maximum / 30f).pow(delayManualTimePercent.coerceIn(0f,100f) / 100f)
+    private fun manualDelayTimeMs(mode: Int = delayMode, percent: Float = delayManualTimePercent): Float {
+        val maximum = manualDelayMaxMs(mode)
+        return if (percent <= 0f) 30f
+        else 30f * (maximum / 30f).pow(percent.coerceIn(0f,100f) / 100f)
     }
     // Beat-mode pointer uses the original full scale so even 8- and 16-beat
     // divisions remain represented accurately when SHORT DELAY is selected.
@@ -140,11 +140,8 @@ class MainActivity : Activity() {
     @Volatile private var delayBpmCorrection = 0f
     @Volatile private var autoBpmEnabled = false
     @Volatile private var delaySyncOffsetMs = 0f
-    // Every rhythmic division owns an independent phase trim. Switching divisions
-    // never transfers or rescales another division's correction.
-    @Volatile private var phaseHoldPhase = FloatArray(10)
-    // PHASE HOLD is a visual/session latch; phase memory is always independent.
-    @Volatile private var phaseHoldEnabled = BooleanArray(10)
+    // Non-held divisions share the same absolute phase correction. HOLD snapshots it.
+    private val fxPhaseTrim = FxPhaseTrim()
     // Automatic route-latency compensation stays global and in absolute milliseconds.
     @Volatile private var fxAutoPhaseCompensationMs = 0f
     private val fxLatencyStateLock = Any()
@@ -164,41 +161,28 @@ class MainActivity : Activity() {
     @Volatile private var fxStartupPhaseAligned = false
     // Smoothed phase delay currently applied inside the DSP, not merely requested by the UI.
     @Volatile private var fxAppliedPhaseDelayMs = 0f
-    private fun fxPeriodMsForDivision(index: Int): Float {
+    private fun fxPeriodMsForDivision(index: Int, bpm: Float = delayBpm): Float {
         val fraction = floatArrayOf(1f / 16f, 1f / 8f, 1f / 4f, 1f / 2f, 3f / 4f, 1f, 2f, 4f, 8f, 16f)[index.coerceIn(0, 9)]
-        return (60000f / delayBpm.coerceIn(60f, 180f) * fraction).coerceAtLeast(1f)
+        return (60000f / bpm.coerceIn(60f, 180f) * fraction).coerceAtLeast(1f)
     }
-    private fun currentFxPeriodMs(): Float = fxPeriodMsForDivision(delayDivision)
+    private fun currentFxPeriodMs(): Float = if (delayManualMode) manualDelayTimeMs() else fxPeriodMsForDivision(delayDivision)
     private fun wrapFxPhaseOffsetMs(value: Float, period: Float): Float {
         var wrapped = value % period
         if (wrapped > period * 0.5f) wrapped -= period
         if (wrapped < -period * 0.5f) wrapped += period
         return wrapped
     }
-    private fun currentFxPhaseOffsetMs(): Float {
-        val index = delayDivision.coerceIn(0, 9)
-        val period = currentFxPeriodMs().coerceAtLeast(1f)
-        val phases = phaseHoldPhase
-        val divisionTrimMs = phases[index] * period
-        return wrapFxPhaseOffsetMs(
-            wrapFxPhaseOffsetMs(fxAutoPhaseCompensationMs, period) + divisionTrimMs,
-            period
-        )
-    }
+    private fun currentFxPhaseOffsetMs(index: Int = delayDivision, period: Float = currentFxPeriodMs(), manual: Boolean = delayManualMode): Float =
+        fxPhaseTrim.offsetMs(index.coerceIn(0, 9), manual, fxAutoPhaseCompensationMs.toDouble(), period.toDouble()).toFloat()
+
     private fun setCurrentFxPhaseOffsetMs(value: Float) {
-        val index = delayDivision.coerceIn(0, 9)
-        val period = currentFxPeriodMs().coerceAtLeast(1f)
-        val autoOffset = wrapFxPhaseOffsetMs(fxAutoPhaseCompensationMs, period)
-        val phases = phaseHoldPhase.copyOf()
-        phases[index] = (wrapFxPhaseOffsetMs(value - autoOffset, period) / period)
-            .coerceIn(-0.49f, 0.49f)
-        phaseHoldPhase = phases
+        fxPhaseTrim.align(delayDivision.coerceIn(0, 9), delayManualMode,
+            fxAutoPhaseCompensationMs.toDouble(), currentFxPeriodMs().toDouble(), value.toDouble())
     }
-    // Phase jog is cyclic for every subdivision: crossing one edge wraps
-    // smoothly to the equivalent phase on the opposite edge. Never clamp a
-    // subset of divisions, since that makes the arrows behave inconsistently.
+
     private fun adjustCurrentFxPhaseOffsetMs(deltaMs: Float) {
-        setCurrentFxPhaseOffsetMs(currentFxPhaseOffsetMs() + deltaMs)
+        fxPhaseTrim.adjust(delayDivision.coerceIn(0, 9), delayManualMode,
+            fxAutoPhaseCompensationMs.toDouble(), currentFxPeriodMs().toDouble(), deltaMs.toDouble())
     }
     private fun currentFxPhaseErrorMs(): Float {
         val latency = fxOutputLatencyMs
@@ -460,8 +444,7 @@ class MainActivity : Activity() {
         }
         // Phase trims are session-only: never resurrect a correction from an
         // earlier run. Older persisted values are deliberately ignored and cleared.
-        phaseHoldPhase = FloatArray(10)
-        phaseHoldEnabled = BooleanArray(10)
+        fxPhaseTrim.reset()
         prefs.edit().apply {
             for (index in 0..9) putFloat("fx_phase_division_$index", 0f)
             putBoolean("auto_bpm_enabled", false)
@@ -2094,8 +2077,7 @@ class MainActivity : Activity() {
                 delayTapBpm = 120f
                 delayBpm = 120f
                 delaySyncOffsetMs = 0f
-                phaseHoldEnabled = BooleanArray(10)
-                phaseHoldPhase = FloatArray(10)
+                fxPhaseTrim.reset()
                 repaintDivisionButtons?.invoke()
                 // Invalidate both the published value and the worker's old samples.
                 clearFxLatencyCalibration()
@@ -2324,7 +2306,7 @@ class MainActivity : Activity() {
         fun paintDivisionButtons() {
             divisionViews.forEachIndexed { index, button ->
                 val selected = !delayManualMode && delayDivision == index
-                val held = phaseHoldEnabled[index]
+                val held = fxPhaseTrim.isHeld(index)
                 button.isEnabled = true
                 button.alpha = if (held) 1f else if (delayManualMode) 0.38f else 1f
                 button.background = android.graphics.drawable.GradientDrawable().apply {
@@ -2339,11 +2321,8 @@ class MainActivity : Activity() {
         }
         repaintDivisionButtons = { paintDivisionButtons() }
         fun togglePhaseHold(index: Int) {
-            // The division already owns its phase independently. HOLD now only
-            // marks the user's chosen division; it never copies another trim.
-            val enabled = phaseHoldEnabled.copyOf()
-            enabled[index] = !enabled[index]
-            phaseHoldEnabled = enabled
+            // HOLD snapshots the currently shared correction. Release follows common again.
+            fxPhaseTrim.toggleHold(index)
             paintDivisionButtons()
             refreshFxPhaseUi()
             syncFxPhaseSeekToMeasuredPhase()
@@ -2369,8 +2348,8 @@ class MainActivity : Activity() {
                     // Keep the TIME pointer on the rhythmic value just selected.
                     delayManualTimePercent = timePercentForBeatDelayMs(fxPeriodMsForDivision(index))
                     delayTimeDial?.setValueExternally(delayManualTimePercent)
-                    // Select this division's own saved phase trim. No phase is
-                    // copied from the previously selected division.
+                    // Project the common absolute correction onto the new period,
+                    // unless this division has its own HOLD snapshot.
                     delayDivision = index
                     syncFxPhaseSeekToMeasuredPhase()
                     // Reset the drag delta baseline to the newly selected
@@ -2390,7 +2369,12 @@ class MainActivity : Activity() {
         paintDivisionButtons()
         delayTimeDial = RotaryControl(
             this, "TIME", delayManualTimePercent, 0f, 100f, colorDelay,
-            { value -> delayManualTimePercent = value.coerceIn(0f,100f); scheduleUpdate() },
+            { value ->
+                delayManualTimePercent = value.coerceIn(0f,100f)
+                syncFxPhaseSeekToMeasuredPhase()
+                refreshFxPhaseUi()
+                scheduleUpdate()
+            },
             { manualDelayDivisionLabel() },
             onStart = {
                 // Initialize from the selected BEAT division only when TIME first
@@ -2402,6 +2386,8 @@ class MainActivity : Activity() {
                     delayTimeDial?.setValueExternally(delayManualTimePercent)
                     delayManualMode = true
                     paintDivisionButtons()
+                    syncFxPhaseSeekToMeasuredPhase()
+                    refreshFxPhaseUi()
                     save(); scheduleUpdate()
                 }
             },
@@ -2978,15 +2964,22 @@ class MainActivity : Activity() {
                                 if (absolute > peak) peak = absolute
                                 sum += sample.toDouble() * sample.toDouble()
                             }
+                            // Keep period, phase projection and DSP parameters coherent within this block.
+                            val blockDivision = delayDivision
+                            val blockBpm = delayBpm
+                            val blockManual = delayManualMode
+                            val blockMode = delayMode
+                            val blockManualMs = manualDelayTimeMs(blockMode)
+                            val blockPeriod = if (blockManual) blockManualMs else fxPeriodMsForDivision(blockDivision, blockBpm)
                             processor.process(
                                 buffer, wetBuffer, count,
                                 reverbMix, reverbSize, reverbHpHz, reverbLpHz, false,
-                                reverbOn, reverbFadeMs, delayMix, delayBpm,
-                                delayOn, delayFadeMs, delayDivision, manualDelayTimeMs(), delayManualMode, delayMode, delayFeedbackPercent, delayTonePercent,
+                                reverbOn, reverbFadeMs, delayMix, blockBpm,
+                                delayOn, delayFadeMs, blockDivision, blockManualMs, blockManual, blockMode, delayFeedbackPercent, delayTonePercent,
                                 fxLowEnabled, fxMidEnabled, fxHighEnabled,
                                 reverbLowEnabled, reverbMidEnabled, reverbHighEnabled,
                                 reverbFeedbackPercent, 50, reverbColorPercent,
-                                delaySyncOffsetMs, currentFxPhaseOffsetMs(), reverbBeatPercent
+                                delaySyncOffsetMs, currentFxPhaseOffsetMs(blockDivision, blockPeriod, blockManual), reverbBeatPercent
                             )
                             fxAppliedPhaseDelayMs = processor.getFxPhaseDelayMs()
                             var written = 0
