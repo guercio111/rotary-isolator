@@ -139,6 +139,10 @@ class MainActivity : Activity() {
     @Volatile private var delayTapBpm = 120f
     @Volatile private var delayBpmCorrection = 0f
     @Volatile private var autoBpmEnabled = false
+    // BPM START can arm AUTO for this analysis session. Explicit AUTO/TAP
+    // choices always take precedence; stopping the analyzer restores its
+    // former ownership rather than leaving an unexpected capture running.
+    private var autoArmedByAnalyzer = false
     @Volatile private var delaySyncOffsetMs = 0f
     // Non-held divisions share the same absolute phase correction. HOLD snapshots it.
     private val fxPhaseTrim = FxPhaseTrim()
@@ -1400,6 +1404,9 @@ class MainActivity : Activity() {
     private fun startBpmAnalyzer() {
         if (bpmAnalyzerOn) return
         bpmAnalyzerOn = true
+        autoArmedByAnalyzer = !autoBpmEnabled
+        autoBpmEnabled = true
+        paintAutoBpmButton()
         bpmLastBeatIndex = Long.MIN_VALUE
         bpmUiLastUpdate = 0L
         validatedBeatEngine.reset()
@@ -1422,6 +1429,11 @@ class MainActivity : Activity() {
 
     private fun stopBpmAnalyzer() {
         bpmAnalyzerOn = false
+        if (autoArmedByAnalyzer) {
+            autoArmedByAnalyzer = false
+            autoBpmEnabled = false
+            paintAutoBpmButton()
+        }
         bpmButton?.text = "BPM START"
         bpmButton?.background = android.graphics.drawable.GradientDrawable().apply { cornerRadius = dp(6).toFloat(); setColor(Color.rgb(38,105,70)); setStroke(dp(1), colorDelay) }
         bpmReadout?.text = "— BPM"
@@ -1453,9 +1465,18 @@ class MainActivity : Activity() {
         // engine used by the main clock. Never run a second independent detector.
         if (autoBpmEnabled && !delayClockLocked && !autoPhaseSynced && detected > 0f &&
             period > 0.0 && confidence >= 0.45f && validatedBeatEngine.isTempoStable()) {
-            autoPhaseSynced = validatedBeatEngine.sync(nowMs)
+            val acquired = validatedBeatEngine.sync(nowMs)
             phase = validatedBeatEngine.getPhaseMs()
             period = validatedBeatEngine.getPeriodMs()
+            if (acquired && phase > 0L && period > 0.0) {
+                val clock = validatedBeatEngine.getClockBpm()
+                if (clock > 0f) {
+                    // Publish the actual DSP tempo before marking AUTO ready.
+                    delayBpm = clock.coerceIn(60f,180f)
+                    delayTapBpm = detected.coerceIn(60f,180f)
+                    autoPhaseSynced = true
+                }
+            }
         }
         if (detected > 0f && period > 0.0 && phase > 0L) {
             val beatIndex = kotlin.math.floor((nowMs - phase).toDouble() / period).toLong()
@@ -1499,9 +1520,10 @@ class MainActivity : Activity() {
                     }
                 }
             }
-            // The lower FX BPM readout is fed by this exact same detector.
+            // Report the tempo really driving the effect, not the independent
+            // detector reading when AUTO is intentionally switched off.
             handler.post {
-                bpmUiLabel?.text = String.format(java.util.Locale.US, "%.1f", detected)
+                bpmUiLabel?.text = String.format(java.util.Locale.US, "%.1f", delayBpm)
             }
         }
         if (nowMs - bpmUiLastUpdate >= 250L) {
@@ -1511,6 +1533,10 @@ class MainActivity : Activity() {
                     bpmReadout?.text = if (detected > 0f)
                         String.format(java.util.Locale.US, "%.1f BPM  %d%%", detected, (confidence * 100f).roundToInt().coerceIn(0,100))
                     else "RICERCA BPM…"
+                    if (autoBpmEnabled && !delayManualMode && detected > 0f) {
+                        if (!autoPhaseSynced) bpmReadout?.text = "ATTENDI FASE • %.1f BPM".format(detected)
+                        else if (!fxStartupPhaseAligned) bpmReadout?.text = "MISURA LATENZA • %.1f BPM".format(detected)
+                    }
                     bpmButton?.text = if (bpmAnalyzerOn) "BPM STOP" else "BPM START"
                     // Re-track the hand as the selected beat period and the DSP's
                     // smoothed phase delay change. Never fight a manual finger drag.
@@ -1849,6 +1875,7 @@ class MainActivity : Activity() {
                 setStroke(dp(1), colorDelay)
             }
             setOnClickListener {
+                autoArmedByAnalyzer = false
                 autoBpmEnabled = false
                 paintAutoBpmButton()
                 delayBpm = registerDelayTap()
@@ -1873,6 +1900,7 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
             paintClockButton(this, autoBpmEnabled)
             setOnClickListener {
+                autoArmedByAnalyzer = false
                 autoBpmEnabled = !autoBpmEnabled
                 if (autoBpmEnabled) {
                     autoBpmHistory.clear()
@@ -1898,8 +1926,9 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
             paintClockButton(this, delayClockLocked)
             setOnClickListener {
-                if (!delayClockLocked && validatedBeatEngine.getPeriodMs() <= 0.0) {
-                    bpmReadout?.text = "ATTENDI BPM"
+                if (!delayClockLocked && (validatedBeatEngine.getPeriodMs() <= 0.0 ||
+                        !FxStartupReadiness.ready(autoBpmEnabled, false, autoPhaseSynced, fxStartupPhaseAligned))) {
+                    bpmReadout?.text = "ATTENDI BPM E FASE"
                 } else {
                     delayClockLocked = !delayClockLocked
                     validatedBeatEngine.setClockLocked(delayClockLocked)
@@ -2937,10 +2966,15 @@ class MainActivity : Activity() {
                             val blockMode = delayMode
                             val blockManualMs = manualDelayTimeMs(blockMode)
                             val blockPeriod = if (blockManual) blockManualMs else fxPeriodMsForDivision(blockDivision, blockBpm)
+                            // Keep capturing and filling the existing delay history, but
+                            // do not expose an uncalibrated AUTO beat-mode return.
+                            // Explicit TAP/AUTO OFF and free TIME remain available.
+                            val blockMix = FxStartupReadiness.audibleMix(
+                                delayMix, autoBpmEnabled, blockManual, autoPhaseSynced, fxStartupPhaseAligned)
                             processor.process(
                                 buffer, wetBuffer, count,
                                 reverbMix, reverbSize, reverbHpHz, reverbLpHz, false,
-                                reverbOn, reverbFadeMs, delayMix, blockBpm,
+                                reverbOn, reverbFadeMs, blockMix, blockBpm,
                                 delayOn, delayFadeMs, blockDivision, blockManualMs, blockManual, blockMode, delayFeedbackPercent, delayTonePercent,
                                 fxLowEnabled, fxMidEnabled, fxHighEnabled,
                                 reverbLowEnabled, reverbMidEnabled, reverbHighEnabled,
