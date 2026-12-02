@@ -176,6 +176,11 @@ internal class SchroederReverb(private val sampleRate: Int) {
     private var delayTransitionFromSamples = sampleRate * 0.5f
     private var delayTransitionToSamples = sampleRate * 0.5f
     private var delayTransitionPosition = 0
+    // A long-beat correction can exceed half a cycle. During a handoff
+    // keep the previous audible tap fixed rather than applying the new
+    // correction to the old, possibly much shorter, read head.
+    private var fixedPhaseHandoff = false
+    private var previousHandoffPhaseSamples = 0f
     private var activeDelayDivision = -1
     // Keep the handoff shorter than the shortest 1/16-beat delay; a 120 ms
     // transition smeared the subdivisions and could mask the selected rhythm.
@@ -288,6 +293,8 @@ internal class SchroederReverb(private val sampleRate: Int) {
         delayTransitionFromSamples = sampleRate * 0.5f
         delayTransitionToSamples = sampleRate * 0.5f
         delayTransitionPosition = 0
+        fixedPhaseHandoff = false
+        previousHandoffPhaseSamples = 0f
         activeDelayDivision = -1
         delayToneState = 0f
         delayFeedbackToneState = 0f
@@ -500,10 +507,16 @@ internal class SchroederReverb(private val sampleRate: Int) {
                     sampleRate * maximumHandoffMs / 1000f)
                 .toInt().coerceAtLeast(1)
         }
-        val targetFxPhaseOffsetSamples = (
-            fxPhaseOffsetMs.coerceIn(-fxPhasePeriodMs * 0.5f, fxPhasePeriodMs * 0.5f) *
-                sampleRate / 1000f
-        )
+        val causalLongBeat = !delayManualMode && delayDivision >= 5
+        val boundedPhaseMs = if (causalLongBeat) {
+            fxPhaseOffsetMs.coerceIn(
+                1000f / sampleRate - requestedDelayMs,
+                (delayBuffer.size - 2) * 1000f / sampleRate - requestedDelayMs
+            )
+        } else {
+            fxPhaseOffsetMs.coerceIn(-fxPhasePeriodMs * 0.5f, fxPhasePeriodMs * 0.5f)
+        }
+        val targetFxPhaseOffsetSamples = boundedPhaseMs * sampleRate / 1000f
         // During a division handoff, settle the new phase correction within the
         // same crossfade that changes the delay tap. Four smoothing time constants
         // fit inside the handoff, avoiding a second audible phase movement afterward.
@@ -542,6 +555,11 @@ internal class SchroederReverb(private val sampleRate: Int) {
                 delayTransitionFromSamples = currentTap
                 delayTransitionToSamples = targetDelaySamples
                 delayTransitionPosition = 0
+                fixedPhaseHandoff = causalLongBeat || activeDelayDivision >= 5
+                if (fixedPhaseHandoff) {
+                    previousHandoffPhaseSamples = smoothedFxPhaseOffsetSamples
+                    smoothedFxPhaseOffsetSamples = targetFxPhaseOffsetSamples
+                }
                 delayDivisionSwitch = true
             }
             activeDelayDivision = requestedDivision
@@ -564,6 +582,11 @@ internal class SchroederReverb(private val sampleRate: Int) {
                 delayTransitionFromSamples = delayTransitionToSamples
                 delayTransitionToSamples = targetDelaySamples
                 delayTransitionPosition = 0
+                fixedPhaseHandoff = causalLongBeat
+                if (fixedPhaseHandoff) {
+                    previousHandoffPhaseSamples = smoothedFxPhaseOffsetSamples
+                    smoothedFxPhaseOffsetSamples = targetFxPhaseOffsetSamples
+                }
                 delayDivisionSwitch = true
                 delayTargetStableSamples = 0
             }
@@ -715,8 +738,9 @@ internal class SchroederReverb(private val sampleRate: Int) {
             val transitionBlend = transitionProgress * transitionProgress * (3f - 2f * transitionProgress)
             val oldFeedbackTap = readDelayTap(delayTransitionFromSamples)
             val newFeedbackTap = readDelayTap(delayTransitionToSamples)
+            val oldPhaseSamples = if (fixedPhaseHandoff) previousHandoffPhaseSamples else phaseOffsetSamples
             val oldOutputTap = readDelayTap(
-                (delayTransitionFromSamples + phaseOffsetSamples).coerceIn(1f, (delayBuffer.size - 2).toFloat())
+                (delayTransitionFromSamples + oldPhaseSamples).coerceIn(1f, (delayBuffer.size - 2).toFloat())
             )
             val newOutputTap = readDelayTap(
                 (delayTransitionToSamples + phaseOffsetSamples).coerceIn(1f, (delayBuffer.size - 2).toFloat())
@@ -737,6 +761,7 @@ internal class SchroederReverb(private val sampleRate: Int) {
             } else {
                 delayTransitionFromSamples = delayTransitionToSamples
                 delayDivisionSwitch = false
+                fixedPhaseHandoff = false
             }
             // Signed phase trim affects only the audible read tap. Feedback uses
             // the unshifted tap, preserving the exact selected repeat interval.
@@ -806,6 +831,7 @@ internal class SchroederReverb(private val sampleRate: Int) {
                     delayTransitionToSamples = targetDelaySamples
                     delayTransitionPosition = delayTransitionLength
                     delayDivisionSwitch = false
+                    fixedPhaseHandoff = false
                     activeDelayDivision = requestedDivision
                     delayTargetCandidateSamples = targetDelaySamples
                     delayTargetStableSamples = 0

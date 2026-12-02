@@ -175,6 +175,13 @@ jobs:
           java -cp /tmp/frequalizer-latency-tests com.example.rotaryisolator.FrameLatencyEstimatorTest
           javac -d /tmp/frequalizer-latency-tests RotaryIsolator/app/src/main/java/com/example/rotaryisolator/FxPhaseTrim.java tests/FxPhaseTrimTest.java
           java -cp /tmp/frequalizer-latency-tests com.example.rotaryisolator.FxPhaseTrimTest
+          javac -cp /tmp/frequalizer-latency-tests -d /tmp/frequalizer-latency-tests tests/CausalBeatTest.java
+          java -cp /tmp/frequalizer-latency-tests com.example.rotaryisolator.CausalBeatTest
+
+      - name: Measure real DSP impulse response
+        run: |
+          kotlinc -classpath /tmp/frequalizer-latency-tests RotaryIsolator/app/src/main/java/com/example/rotaryisolator/SchroederReverb.kt tests/DspImpulseTest.kt -include-runtime -d /tmp/frequalizer-dsp-test.jar
+          java -Xmx1g -cp /tmp/frequalizer-dsp-test.jar:/tmp/frequalizer-latency-tests com.example.rotaryisolator.DspImpulseTestKt
 
       - name: Build APK
         run: |

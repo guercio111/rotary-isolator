@@ -30,6 +30,24 @@ public final class FxPhaseTrim {
         return wrap(autoMs + trim(index, manual), period);
     }
 
+    /**
+     * Keep the selected first repeat at its intended musical delay whenever
+     * causally possible. Nearest-cycle wrapping can make beat 1 and beat 2
+     * produce the same first audible repeat. For short divisions and TIME
+     * retain the existing projection until their separate validation.
+     */
+    public synchronized double playbackOffsetMs(int index, boolean manual, double autoMs, double period) {
+        double absolute = autoMs + trim(index, manual);
+        if (!Double.isFinite(absolute) || !Double.isFinite(period) || period <= 0) return 0;
+        if (manual || index < 5) return wrap(absolute, period);
+        final double minimumTapMs = 1.0;
+        double tap = period + absolute;
+        if (tap < minimumTapMs) {
+            tap += Math.ceil((minimumTapMs - tap) / period) * period;
+        }
+        return tap - period;
+    }
+
     // The rail is independent of every beat division, including TIME.
     // Expand only for unusually large calibrated route delays.
     public static double railHalfRange(double autoMs) {

@@ -173,7 +173,7 @@ class MainActivity : Activity() {
         return wrapped
     }
     private fun currentFxPhaseOffsetMs(index: Int = delayDivision, period: Float = currentFxPeriodMs(), manual: Boolean = delayManualMode): Float =
-        fxPhaseTrim.offsetMs(index.coerceIn(0, 9), manual, fxAutoPhaseCompensationMs.toDouble(), period.toDouble()).toFloat()
+        fxPhaseTrim.playbackOffsetMs(index.coerceIn(0, 9), manual, fxAutoPhaseCompensationMs.toDouble(), period.toDouble()).toFloat()
 
     private fun setCurrentFxPhaseOffsetMs(value: Float) {
         fxPhaseTrim.setAbsolute(delayDivision.coerceIn(0, 9), delayManualMode,
