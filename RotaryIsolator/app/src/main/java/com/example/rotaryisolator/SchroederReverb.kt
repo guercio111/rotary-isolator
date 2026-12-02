@@ -252,6 +252,13 @@ internal class SchroederReverb(private val sampleRate: Int) {
     private var delayToneState = 0f
     private val delayPresenceCut = PresenceCut(sampleRate)
     private var delayFeedbackToneState = 0f
+    // Keep different delay lengths out of the same regeneration sample.
+    // The audible output keeps its existing complementary crossfade.
+    private fun singleFeedbackTap(old: Float, fresh: Float, blend: Float): Float {
+        val gain = abs(2f * blend - 1f)
+        val eased = gain * gain * (3f - 2f * gain)
+        return (if (blend < 0.5f) old else fresh) * eased
+    }
     // Dub shares the single beat-locked read head. Its identity comes from
     // progressively colored feedback, not parallel time-offset taps.
     private var activeDelayMode = -1
@@ -865,9 +872,14 @@ internal class SchroederReverb(private val sampleRate: Int) {
             // Keep the same smooth transition curve used for continuous changes.
             oldTapGain = 1f - transitionBlend
             newTapGain = transitionBlend
-            val delayedForFeedback =
-                if (previousFeedbackEpoch != feedbackEpoch) newFeedbackTap
-                else oldFeedbackTap * oldTapGain + newFeedbackTap * newTapGain
+            val delayedForFeedback = when {
+                previousFeedbackEpoch != feedbackEpoch -> newFeedbackTap
+                // Phase-only handoffs have the same loop length. Keep their
+                // proven arithmetic and the exact steady-state signal path.
+                delayTransitionFromSamples == delayTransitionToSamples ->
+                    oldFeedbackTap * oldTapGain + newFeedbackTap * newTapGain
+                else -> singleFeedbackTap(oldFeedbackTap, newFeedbackTap, transitionBlend)
+            }
             val delayed = oldOutputTap * oldTapGain + newOutputTap * newTapGain
             if (delayTransitionPosition < delayTransitionLength) {
                 delayTransitionPosition++
@@ -992,8 +1004,11 @@ internal class SchroederReverb(private val sampleRate: Int) {
             // nominal return calibration. Dub's filtered regeneration supplies
             // its character without summed offset taps or output gain boosts.
             val cleanDelayTone = delayPresenceCut.process(delayToneState)
+            // Recover 1 dB of wet-return level lost in the earlier cleanup.
+            // Outside the loop: feedback decay, delay time and clock are unchanged.
+            // The existing 0.85 peak limiter still owns the output ceiling.
             val delayReturn = cleanDelayTone * smoothedDelayMix * 1.28f *
-                smoothedDelayOutputGain * delayResetGain
+                smoothedDelayOutputGain * delayResetGain * 1.1220185f
 
             // Restore Build 907's proven independent return limiters.
             // Each limiter responds only to its own effect; Delay peaks cannot duck Reverb.

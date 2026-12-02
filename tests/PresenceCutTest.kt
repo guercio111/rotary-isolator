@@ -53,7 +53,7 @@ fun main() {
             if(k==1&&fb==0)continue
             val db=DoubleArray(4){q->
                 val s=sums[k][q];val ref=hypot(s[2],s[3])
-                if(ref<10000)Double.NaN else 20*log10(hypot(s[0],s[1])/ref)
+                if(ref<10000)Double.NaN else 20*log10(hypot(s[0],s[1])/ref)-1.0
             }
             if(db[0].isFinite())check(abs(db[0])<0.15) {"bass body altered: "+db.contentToString()}
             if(db[1].isFinite())check(db[1] in (if(k==0||mode==0) -0.65 else -1.6)..0.1) {"lower mids altered: "+db.contentToString()}
