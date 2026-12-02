@@ -29,9 +29,9 @@ public final class StartupLatencyConfirmationTest {
         no(stable(c,4400,83,60),"timeout leaves early estimate unchanged");
         c.reset();
         for(int i=0;i<6;i++)no(c.observe(60,i*200,true,false,60),"old window");
-        no(c.observe(83,3000,true,false,60),"gap restarts confirmation");
-        for(int i=1;i<6;i++)no(c.observe(83,3000+i*200,true,false,60),"gap new window");
-        check(c.observe(83,4200,true,false,60)==83,"fresh window after gap");
+        no(c.observe(83,2600,true,false,60),"gap restarts confirmation");
+        for(int i=1;i<6;i++)no(c.observe(83,2600+i*200,true,false,60),"gap new window");
+        check(c.observe(83,3800,true,false,60)==83,"fresh window after gap");
         c.reset();
         no(c.observe(80,0,true,false,60),"begin");
         for(int i=0;i<8;i++)no(c.observe(80,20*i,true,false,60),"repeated rapid polls");
