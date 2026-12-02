@@ -203,6 +203,8 @@ jobs:
           java -Xmx1g -jar /tmp/frequalizer-instant-mode.jar
           kotlinc RotaryIsolator/app/src/main/java/com/example/rotaryisolator/SchroederReverb.kt tests/Baseline1513Processor.kt tests/SingleFeedbackTapTest.kt -include-runtime -d /tmp/frequalizer-single-loop.jar
           java -Xmx1g -jar /tmp/frequalizer-single-loop.jar
+          kotlinc RotaryIsolator/app/src/main/java/com/example/rotaryisolator/SchroederReverb.kt tests/LongBeatAndCombDiagnostic.kt -include-runtime -d /tmp/frequalizer-long-comb.jar
+          java -Xmx1g -jar /tmp/frequalizer-long-comb.jar
 
       - name: Build APK
         run: |
