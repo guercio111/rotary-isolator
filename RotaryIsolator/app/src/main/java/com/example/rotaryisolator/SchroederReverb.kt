@@ -576,11 +576,16 @@ internal class SchroederReverb(private val sampleRate: Int) {
                 delayTargetStableSamples =
                     (delayTargetStableSamples + count).coerceAtMost(delayTargetStabilitySamples)
             }
-            if (!delayDivisionSwitch &&
-                delayTargetStableSamples >= delayTargetStabilitySamples &&
-                abs(targetDelaySamples - delayTransitionToSamples) > (targetDelaySamples * 0.002f).coerceAtLeast(sampleRate * 0.0005f)) {
+            val intervalChanged = delayTargetStableSamples >= delayTargetStabilitySamples &&
+                abs(targetDelaySamples - delayTransitionToSamples) > targetJitterSamples
+            // Long-beat phase changes use two stationary audible taps as well.
+            // Never slew a read pointer through recorded music.
+            val longPhaseChanged = causalLongBeat &&
+                abs(targetFxPhaseOffsetSamples - smoothedFxPhaseOffsetSamples) >= 4f
+            if (!delayDivisionSwitch && (intervalChanged || longPhaseChanged)) {
                 delayTransitionFromSamples = delayTransitionToSamples
-                delayTransitionToSamples = targetDelaySamples
+                // A phase-only correction must not bypass the tempo debounce.
+                delayTransitionToSamples = if (intervalChanged) targetDelaySamples else delayTransitionFromSamples
                 delayTransitionPosition = 0
                 fixedPhaseHandoff = causalLongBeat
                 if (fixedPhaseHandoff) {
@@ -731,8 +736,12 @@ internal class SchroederReverb(private val sampleRate: Int) {
             wet *= 0.375f
             for (diffuser in outputDiffusers) wet = diffuser.tick(wet)
 
-            smoothedFxPhaseOffsetSamples +=
-                (targetFxPhaseOffsetSamples - smoothedFxPhaseOffsetSamples) * fxPhaseDelaySmoothing
+            // Keep both phase coordinates stationary throughout a long-beat
+            // fade. The next block can pick up a newer request after completion.
+            if (!causalLongBeat && !fixedPhaseHandoff) {
+                smoothedFxPhaseOffsetSamples +=
+                    (targetFxPhaseOffsetSamples - smoothedFxPhaseOffsetSamples) * fxPhaseDelaySmoothing
+            }
             val phaseOffsetSamples = smoothedFxPhaseOffsetSamples
             val transitionProgress = (delayTransitionPosition.toFloat() / delayTransitionLength).coerceIn(0f, 1f)
             val transitionBlend = transitionProgress * transitionProgress * (3f - 2f * transitionProgress)
