@@ -36,9 +36,12 @@ fun main() {
         repeat(ceil((period+RATE*1.5)/BLOCK).toInt()){audio(BLOCK,0)}
         check(rms(o,BLOCK)>100)
         val before=pos.getInt(d)
-        val original=(dry.get(d) as FloatArray)[before-200]
-        val dubOriginal=(dub.get(d) as FloatArray)[before-200]
-        check(abs(original)>0.001f&&abs(dubOriginal)>0.001f)
+        val historyStart=before-512
+        val original=(dry.get(d) as FloatArray).copyOfRange(historyStart,before)
+        val dubOriginal=(dub.get(d) as FloatArray).copyOfRange(historyStart,before)
+        // Audio samples naturally cross zero. Require non-silent history
+        // over a window and preserve every sample, not one arbitrary sample.
+        check(original.any{abs(it)>0.01f}&&dubOriginal.any{abs(it)>0.01f}) {"missing warm history beat=$division"}
         for(mode in intArrayOf(1,2,0,2,1,0)) {
             val p=pos.getInt(d);val previous=epoch.getInt(d)
             val reference=rms(o,BLOCK)
@@ -49,10 +52,11 @@ fun main() {
             check(reset.getInt(d)==0&&fadeIn.getInt(d)==0) {"mode switch ran RST"}
             check(abs(to.getFloat(d)-period)<1f&&abs(from.getFloat(d)-period)<1f)
             check(rms(o,BLOCK)>reference*0.50) {"audible gap on beat=$division mode=$mode"}
-            check(o.count{abs(it.toInt())>10}>BLOCK*0.9) {"unexpected mute"}
-            check((dry.get(d) as FloatArray)[before-200]==original)
-            check((dub.get(d) as FloatArray)[before-200]==dubOriginal)
+            check(o.count{abs(it.toInt())>10}>BLOCK*0.9) {"unexpected mute beat=$division mode=$mode"}
+            check((dry.get(d) as FloatArray).copyOfRange(historyStart,before).contentEquals(original)) {"original send history altered beat=$division mode=$mode"}
+            check((dub.get(d) as FloatArray).copyOfRange(historyStart,before).contentEquals(dubOriginal)) {"DUB send history altered beat=$division mode=$mode"}
             cases++
+            println("LIVE_MODE_SWITCH beat=$division mode=$mode rmsBefore=$reference rmsAfter=${rms(o,BLOCK)}")
         }
         // Faster than the 1..12 ms handoff: commit the latest mode once the
         // current transition ends, without restarting it or erasing history.
