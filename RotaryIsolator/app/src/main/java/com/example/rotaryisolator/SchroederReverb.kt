@@ -205,6 +205,13 @@ internal class SchroederReverb(private val sampleRate: Int) {
     // High-feedback spectral damping belongs only to regenerated audio.
     // The original send and the first echo retain their established voicing.
     private var regenerationLowState = 0f
+    // Slow power envelopes prevent audio-rate modulation. Reduce coherent
+    // overlap only while a fresh send and a recirculated signal coexist.
+    private var overlapSendPower = 0f
+    private var overlapTapPower = 0f
+    private var overlapFeedbackGain = 1f
+    private val overlapPowerAlpha = (1.0 - exp(-1.0 / (sampleRate * 0.025))).toFloat()
+    private val overlapGainAlpha = (1.0 - exp(-1.0 / (sampleRate * 0.035))).toFloat()
     // Additional non-resonant attenuation inside regeneration only.
     private val feedbackPresenceCut = PresenceCut(sampleRate, -5.0, 1.15)
     private var delayWriteIndex = 0
@@ -221,6 +228,9 @@ internal class SchroederReverb(private val sampleRate: Int) {
         dubHighPassY = 0f
         dubFeedbackSoftY = 0f
         regenerationLowState = 0f
+        overlapSendPower = 0f
+        overlapTapPower = 0f
+        overlapFeedbackGain = 1f
         feedbackPresenceCut.clear()
     }
     // FX phase trim is applied to the incoming send before it enters the
@@ -946,8 +956,30 @@ internal class SchroederReverb(private val sampleRate: Int) {
                 }
                 delayBuffer[safeWriteIndex] = x * smoothedDelayInputGain
                 dubDirectBuffer[safeWriteIndex] = dubInput * smoothedDelayInputGain
-                delayRegeneration[safeWriteIndex] = cleanRegeneration +
+                // The 1517 diagnostic found coherent loop contrast in HIGH
+                // and MID+HIGH, even with no crossover reconstruction change.
+                // Keep the first echo, existing tone and exact beat tap intact.
+                // Only long beat divisions with LOW off receive the experiment.
+                val overlapEligible = !delayManualMode && delayDivision >= 6 &&
+                    !fxLowEnabled && fxHighEnabled && mode != 0
+                val freshSend = if (mode == 2) dubInput else x
+                val directSend = freshSend * smoothedDelayInputGain
+                overlapSendPower += overlapPowerAlpha *
+                    (directSend * directSend - overlapSendPower)
+                overlapTapPower += overlapPowerAlpha *
+                    (delayedForFeedback * delayedForFeedback - overlapTapPower)
+                val overlapTarget = if (overlapEligible) {
+                    val relativeOverlap = (2f * overlapSendPower /
+                        (overlapTapPower + 1e-10f)).coerceIn(0f, 1f)
+                    val strength = if (mode == 1) 0.40f else 0.20f
+                    1f - strength * presenceBlend * relativeOverlap
+                } else 1f
+                overlapFeedbackGain += overlapGainAlpha *
+                    (overlapTarget - overlapFeedbackGain)
+                val regenerated = cleanRegeneration +
                     presenceBlend * (filteredRegeneration - cleanRegeneration)
+                delayRegeneration[safeWriteIndex] = if (overlapEligible)
+                    regenerated * overlapFeedbackGain else regenerated
                 delayRegenerationEpoch[safeWriteIndex] = feedbackEpoch
             } else {
                 // Inactive positions must not expose stale samples after wrap.
