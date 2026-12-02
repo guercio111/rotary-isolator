@@ -71,6 +71,7 @@ jobs:
           cp RotaryIsolator/app/src/main/java/com/example/rotaryisolator/SchroederReverb.kt extracted/RotaryIsolator/app/src/main/java/com/example/rotaryisolator/SchroederReverb.kt
           cp RotaryIsolator/app/src/main/java/com/example/rotaryisolator/AudioCaptureForegroundService.kt extracted/RotaryIsolator/app/src/main/java/com/example/rotaryisolator/AudioCaptureForegroundService.kt
           cp RotaryIsolator/app/src/main/java/com/example/rotaryisolator/BeatEngine.java extracted/RotaryIsolator/app/src/main/java/com/example/rotaryisolator/BeatEngine.java
+          cp RotaryIsolator/app/src/main/java/com/example/rotaryisolator/FrameLatencyEstimator.java extracted/RotaryIsolator/app/src/main/java/com/example/rotaryisolator/FrameLatencyEstimator.java
           mkdir -p extracted/RotaryIsolator/app/src/main/assets
           cp DESIGNER_DEFAULT_LAYOUT.json extracted/RotaryIsolator/app/src/main/assets/frequalizer-default-tablet-layout.json
 
@@ -148,6 +149,12 @@ jobs:
           p.write_text(s)
           print("Configured unique applicationId: com.example.rotaryisolator.layoutdraft")
           PY
+      - name: Test frame latency math
+        run: |
+          mkdir -p /tmp/frequalizer-latency-tests
+          javac -d /tmp/frequalizer-latency-tests RotaryIsolator/app/src/main/java/com/example/rotaryisolator/FrameLatencyEstimator.java tests/FrameLatencyEstimatorTest.java
+          java -cp /tmp/frequalizer-latency-tests com.example.rotaryisolator.FrameLatencyEstimatorTest
+
       - name: Build APK
         run: |
           cd extracted/RotaryIsolator

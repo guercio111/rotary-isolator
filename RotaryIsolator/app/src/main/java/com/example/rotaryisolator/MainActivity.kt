@@ -147,6 +147,16 @@ class MainActivity : Activity() {
     @Volatile private var phaseHoldEnabled = BooleanArray(10)
     // Automatic route-latency compensation stays global and in absolute milliseconds.
     @Volatile private var fxAutoPhaseCompensationMs = 0f
+    private val fxLatencyStateLock = Any()
+    @Volatile private var fxLatencyEpoch = 0L
+    private fun clearFxLatencyCalibration() {
+        synchronized(fxLatencyStateLock) {
+            fxLatencyEpoch++
+            fxOutputLatencyMs = Float.NaN
+            fxAutoPhaseCompensationMs = 0f
+            fxStartupPhaseAligned = false
+        }
+    }
     private var repaintDivisionButtons: (() -> Unit)? = null
     // Real capture-to-playback latency, measured from AudioRecord/AudioTrack monotonic timestamps.
     @Volatile private var fxOutputLatencyMs = Float.NaN
@@ -2087,9 +2097,8 @@ class MainActivity : Activity() {
                 phaseHoldEnabled = BooleanArray(10)
                 phaseHoldPhase = FloatArray(10)
                 repaintDivisionButtons?.invoke()
-                // Latency compensation is recalculated from the current audio route.
-                fxAutoPhaseCompensationMs = 0f
-                fxStartupPhaseAligned = false
+                // Invalidate both the published value and the worker's old samples.
+                clearFxLatencyCalibration()
                 fxBpmLastBeatIndex = Long.MIN_VALUE
                 bpmLastBeatIndex = Long.MIN_VALUE
                 refreshFxPhaseUi()
@@ -2919,8 +2928,7 @@ class MainActivity : Activity() {
             }
             captureTrack = track
             parallelReverbProcessor = SchroederReverb(sampleRate)
-            fxOutputLatencyMs = Float.NaN
-            fxStartupPhaseAligned = false
+            clearFxLatencyCalibration()
             fxAppliedPhaseDelayMs = 0f
             handler.post { refreshFxPhaseUi() }
             captureRecord = record
@@ -2937,8 +2945,14 @@ class MainActivity : Activity() {
                 var lastReadCompleted = 0L
                 var inputFramesRead = 0L
                 var outputFramesWritten = 0L
-                var smoothedFxLatencyMs = Float.NaN
-                var lastFxLatencyUi = 0L
+                val latencyEstimator = FrameLatencyEstimator(sampleRate)
+                var latencyEpoch = fxLatencyEpoch
+                var lastLatencyPoll = 0L
+                var lastLatencyDiagnostic = 0L
+                var previousInputRoute = -1
+                var previousOutputRoute = -1
+                val inputTs = android.media.AudioTimestamp()
+                val outputTs = android.media.AudioTimestamp()
                 try {
                     while (captureRunning) {
                         val readStarted = android.os.SystemClock.elapsedRealtime()
@@ -2986,55 +3000,68 @@ class MainActivity : Activity() {
                                 outputFramesWritten += n.toLong()
                             }
 
-                            // Compare timestamps for the same PCM frame on capture and playback.
-                            // This measures the real wet-return path latency, including the selected route.
-                            try {
-                                val inputTs = android.media.AudioTimestamp()
-                                val outputTs = android.media.AudioTimestamp()
-                                val inputStatus = record.getTimestamp(inputTs, android.media.AudioTimestamp.TIMEBASE_MONOTONIC)
-                                val outputValid = track.getTimestamp(outputTs)
-                                if (inputStatus == 0 && outputValid &&
-                                    inputTs.framePosition > 0L && outputTs.framePosition > 0L &&
-                                    outputTs.framePosition <= outputFramesWritten) {
-                                    // AudioRecord and AudioTrack have independent frame-position origins.
-                                    // Subtracting their frame counters fabricates a false sample offset.
-                                    // Their monotonic frame timestamps already share the same timebase;
-                                    // their time difference is the capture-to-playback pipeline latency.
-                                    val measuredLatencyMs = (outputTs.nanoTime - inputTs.nanoTime) / 1_000_000.0
-                                    if (measuredLatencyMs in 0.0..2000.0) {
-                                        smoothedFxLatencyMs = if (smoothedFxLatencyMs.isFinite()) {
-                                            smoothedFxLatencyMs * 0.90f + measuredLatencyMs.toFloat() * 0.10f
-                                        } else measuredLatencyMs.toFloat()
-                                        fxOutputLatencyMs = smoothedFxLatencyMs
-                                        // Keep route-latency compensation independent from the
-                                        // musical MASTER clock and from the user's normalized FX jog.
-                                        // AUTO/LOCK may already have acquired the beat phase, but the
-                                        // capture-to-playback route still adds physical latency to
-                                        // every FX subdivision. Track its measured inverse continuously;
-                                        // currentFxPhaseOffsetMs() wraps it into the selected FX cycle.
-                                        // This is especially important for short divisions such as 1/16,
-                                        // where a fixed or skipped startup correction is most audible.
-                                        fxAutoPhaseCompensationMs = -smoothedFxLatencyMs
-                                        if (!fxStartupPhaseAligned) {
-                                            fxStartupPhaseAligned = true
-                                            handler.post {
-                                                // Preserve the existing one-shot initialization path
-                                                // for the UI/fader state. The automatic route correction
-                                                // above already owns physical latency compensation.
-                                                syncFxPhaseSeekToMeasuredPhase()
-                                                refreshFxPhaseUi()
-                                                scheduleUpdate()
+                            // Calibrate transport using matching frame ordinals, not
+                            // arbitrary timestamp differences. Hold the accepted value
+                            // stable until RST, a route change, or stream recreation.
+                            val latencyNow = android.os.SystemClock.elapsedRealtime()
+                            if (latencyNow - lastLatencyPoll >= 200L) {
+                                lastLatencyPoll = latencyNow
+                                try {
+                                    val inputRoute = record.routedDevice?.id ?: -1
+                                    val outputRoute = track.routedDevice?.id ?: -1
+                                    val changed = (inputRoute >= 0 && previousInputRoute >= 0 && inputRoute != previousInputRoute) ||
+                                        (outputRoute >= 0 && previousOutputRoute >= 0 && outputRoute != previousOutputRoute)
+                                    if (inputRoute >= 0) previousInputRoute = inputRoute
+                                    if (outputRoute >= 0) previousOutputRoute = outputRoute
+                                    if (changed) {
+                                        clearFxLatencyCalibration()
+                                        captureDiag("LATENCY: cambio route, nuova acquisizione")
+                                        handler.post { refreshFxPhaseUi() }
+                                    }
+                                    val epoch = fxLatencyEpoch
+                                    if (latencyEpoch != epoch) {
+                                        latencyEstimator.reset()
+                                        latencyEpoch = epoch
+                                    }
+                                    val inputStatus = record.getTimestamp(inputTs, android.media.AudioTimestamp.TIMEBASE_MONOTONIC)
+                                    val outputValid = track.getTimestamp(outputTs)
+                                    if (inputStatus == 0 && outputValid) {
+                                        val rawMs = latencyEstimator.observe(
+                                            inputTs.framePosition, inputTs.nanoTime,
+                                            outputTs.framePosition, outputTs.nanoTime,
+                                            inputFramesRead, outputFramesWritten, System.nanoTime()
+                                        )
+                                        val acceptedMs = latencyEstimator.estimateMs()
+                                        var newlyAligned = false
+                                        synchronized(fxLatencyStateLock) {
+                                            if (epoch == fxLatencyEpoch && acceptedMs.isFinite() && !fxStartupPhaseAligned) {
+                                                fxAutoPhaseCompensationMs = -acceptedMs.toFloat()
+                                                fxOutputLatencyMs = acceptedMs.toFloat()
+                                                fxStartupPhaseAligned = true
+                                                newlyAligned = true
                                             }
                                         }
-                                        val latencyNow = android.os.SystemClock.elapsedRealtime()
-                                        if (latencyNow - lastFxLatencyUi >= 200L) {
-                                            lastFxLatencyUi = latencyNow
-                                            handler.post { refreshFxPhaseUi() }
+                                        if (newlyAligned) {
+                                            captureDiag("LATENCY: calibrazione stabile ${acceptedMs}ms; inFrame=${inputTs.framePosition}; outFrame=${outputTs.framePosition}")
+                                            handler.post {
+                                                if (epoch == fxLatencyEpoch && captureRunning) {
+                                                    syncFxPhaseSeekToMeasuredPhase()
+                                                    refreshFxPhaseUi()
+                                                    scheduleUpdate()
+                                                }
+                                            }
                                         }
+                                        if (latencyNow - lastLatencyDiagnostic >= 2000L) {
+                                            lastLatencyDiagnostic = latencyNow
+                                            captureDiag("LATENCY: raw=${rawMs}ms accepted=${acceptedMs}ms applied=${fxAppliedPhaseDelayMs}ms")
+                                        }
+                                    } else if (latencyNow - lastLatencyDiagnostic >= 2000L) {
+                                        lastLatencyDiagnostic = latencyNow
+                                        captureDiag("LATENCY: timestamp non disponibile")
                                     }
+                                } catch (_: Throwable) {
+                                    // Some routes cannot report timestamps; never invent a value.
                                 }
-                            } catch (_: Throwable) {
-                                // Timestamp APIs can be unavailable on some audio routes; never invent a phase value.
                             }
                             val rms = kotlin.math.sqrt(sum / count)
                             val rmsDb = if (rms > 0.0) 20.0 * kotlin.math.log10(rms / 32768.0) else -120.0
@@ -3101,7 +3128,7 @@ class MainActivity : Activity() {
                 try { track?.flush() } catch (_: Throwable) {}
                 try { track?.release() } catch (_: Throwable) {}
                 parallelReverbProcessor = null
-                fxOutputLatencyMs = Float.NaN
+                clearFxLatencyCalibration()
                 fxAppliedPhaseDelayMs = 0f
                 captureCleanupPending = false
                 if (!isFinishing) handler.post { refreshFxPhaseUi() }
@@ -3119,7 +3146,7 @@ class MainActivity : Activity() {
         try { track?.stop() } catch (_: Throwable) {}
         try { track?.release() } catch (_: Throwable) {}
         parallelReverbProcessor = null
-        fxOutputLatencyMs = Float.NaN
+        clearFxLatencyCalibration()
         fxAppliedPhaseDelayMs = 0f
         handler.post { refreshFxPhaseUi() }
     }
