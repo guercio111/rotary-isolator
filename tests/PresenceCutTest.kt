@@ -15,7 +15,7 @@ fun main() {
     val frequencies=intArrayOf(200,1000,3200,10000)
     var cases=0
     for(mode in 0..2) for(mask in intArrayOf(7,3,2,4)) for(fb in intArrayOf(0,80)) {
-        val d=SchroederReverb(RATE)
+        val d=SchroederReverb(RATE, legacySpectralCleanup=true)
         val old=Baseline1508Processor(RATE)
         val input=ShortArray(BLOCK); val output=ShortArray(BLOCK);val reference=ShortArray(BLOCK)
         val sums=Array(2){Array(4){DoubleArray(4)}}
@@ -69,5 +69,5 @@ fun main() {
             cases++
         }
     }
-    println("PASS: $cases real DSP presence comparisons against exact build 1508")
+    println("PASS (historical spectral reference): $cases real DSP presence comparisons against exact build 1508")
 }

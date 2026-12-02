@@ -14,7 +14,7 @@ import kotlin.math.sin
  * replaces the audible parallel-comb character of the previous experiment.
  * Input and output all-pass diffusion soften the onset and merge the late tail.
  */
-internal class SchroederReverb(private val sampleRate: Int) {
+internal class SchroederReverb(private val sampleRate: Int, private val legacySpectralCleanup: Boolean = false) {
     private class AllPass(delay: Int, private val coefficient: Float) {
         private val data = FloatArray(delay.coerceAtLeast(1))
         private var index = 0
@@ -946,8 +946,11 @@ internal class SchroederReverb(private val sampleRate: Int) {
                 }
                 delayBuffer[safeWriteIndex] = x * smoothedDelayInputGain
                 dubDirectBuffer[safeWriteIndex] = dubInput * smoothedDelayInputGain
-                delayRegeneration[safeWriteIndex] = cleanRegeneration +
-                    presenceBlend * (filteredRegeneration - cleanRegeneration)
+                // Restore the pre-cleanup 1504 regeneration path. The historical
+                // spectral shaping remains available only for explicit A/B tests.
+                delayRegeneration[safeWriteIndex] = if (legacySpectralCleanup) {
+                    cleanRegeneration + presenceBlend * (filteredRegeneration - cleanRegeneration)
+                } else feedbackContribution
                 delayRegenerationEpoch[safeWriteIndex] = feedbackEpoch
             } else {
                 // Inactive positions must not expose stale samples after wrap.
@@ -1003,7 +1006,8 @@ internal class SchroederReverb(private val sampleRate: Int) {
             // All three voicings use the same beat-locked output tap and
             // nominal return calibration. Dub's filtered regeneration supplies
             // its character without summed offset taps or output gain boosts.
-            val cleanDelayTone = delayPresenceCut.process(delayToneState)
+            val legacyDelayTone = delayPresenceCut.process(delayToneState)
+            val cleanDelayTone = if (legacySpectralCleanup) legacyDelayTone else delayToneState
             // Recover 1 dB of wet-return level lost in the earlier cleanup.
             // Outside the loop: feedback decay, delay time and clock are unchanged.
             // The existing 0.85 peak limiter still owns the output ceiling.

@@ -67,7 +67,7 @@ fun main() {
     }
     // Compare steady-state output and memory with the exact 1513 DSP.
     for(mode in 0..2) {
-        val dsp=SchroederReverb(RATE)
+        val dsp=SchroederReverb(RATE, legacySpectralCleanup=true)
         val original=Baseline1513Processor(RATE)
         val ref=ShortArray(BLOCK)
         var sample=0

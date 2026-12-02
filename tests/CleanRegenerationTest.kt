@@ -10,7 +10,7 @@ private fun process(d:SchroederReverb,i:ShortArray,o:ShortArray,n:Int,division:I
 }
 private data class Spectrum(val low:Double,val high:Double)
 private fun burst(division:Int,mode:Int,fb:Int):Array<Spectrum> {
-    val d=SchroederReverb(RATE)
+    val d=SchroederReverb(RATE, legacySpectralCleanup=true)
     val input=ShortArray(BLOCK);val output=ShortArray(BLOCK)
     repeat(40){process(d,input,output,BLOCK,division,mode,fb)}
     val period=24000*(1 shl (division-5))
@@ -55,5 +55,5 @@ fun main() {
         println("CLEAN_TAIL mode=$mode division=$division lowRetention=$lowRatio highRetention=$highRatio")
         cases++
     }
-    println("PASS: $cases real DSP clean-regeneration spectral cases")
+    println("PASS (historical spectral reference): $cases real DSP clean-regeneration spectral cases")
 }

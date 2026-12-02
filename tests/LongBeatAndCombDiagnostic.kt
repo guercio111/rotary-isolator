@@ -62,7 +62,47 @@ private fun spectralGain(division:Int,mode:Int,frequency:Double,feedback:Int,hig
     }
     return sqrt(energy/count)
 }
+
+// Compare actual production DSP with historical shaping on isolated,
+// non-overlapping tone bursts. No dry/wet gain compensation in the test.
+private fun restoredSpectrum(mode:Int,division:Int,mid:Boolean,feedback:Int,frequency:Double,legacy:Boolean):DoubleArray {
+    val dsp=SchroederReverb(RATE,legacySpectralCleanup=legacy)
+    val input=ShortArray(BLOCK); val output=ShortArray(BLOCK)
+    val fractions=doubleArrayOf(1.0/16,1.0/8,1.0/4,1.0/2,3.0/4,1.0,2.0,4.0,8.0,16.0)
+    val period=(RATE*0.5*fractions[division]).roundToInt()
+    repeat(40){process(dsp,input,output,BLOCK,division,mode,feedback,0f,true,false,mid)}
+    val duration=min(period/2,RATE/10)
+    val sums=Array(3){DoubleArray(2)}
+    var pos=0
+    while(pos<3*period+duration){
+        val n=min(BLOCK,3*period+duration-pos)
+        for(j in 0 until n){val t=pos+j;input[j]=if(t<duration)(1000*sin(2*PI*frequency*t/RATE)).roundToInt().toShort() else 0}
+        process(dsp,input,output,n,division,mode,feedback,0f,true,false,mid)
+        for(j in 0 until n){
+            val t=pos+j;val k=t/period;val offset=t%period
+            if(k in 1..3 && offset in duration/4 until duration*3/4){
+                val p=2*PI*frequency*offset/RATE
+                sums[k-1][0]+=output[j]*sin(p);sums[k-1][1]+=output[j]*cos(p)
+            }
+        }
+        pos+=n
+    }
+    return DoubleArray(3){hypot(sums[it][0],sums[it][1])}
+}
+private fun verifyRestoredVoicing(){
+    for(mode in 0..2)for(division in 0..9)for(mid in booleanArrayOf(true,false)){
+        val legacy=restoredSpectrum(mode,division,mid,90,3200.0,true)
+        val restored=restoredSpectrum(mode,division,mid,90,3200.0,false)
+        val firstDb=20*log10(restored[0]/legacy[0])
+        check(firstDb in 2.5..3.5) {"first echo presence not restored mode=$mode division=$division mid=$mid gain=$firstDb"}
+        for(k in 1..2)if(legacy[k]>100)check(restored[k]>=legacy[k]*0.98) {"tail lost level mode=$mode division=$division mid=$mid echo=$k"}
+        println("RESTORED_VOICING mode=$mode division=$division mid=$mid firstGainDb=$firstDb legacy=${legacy.contentToString()} restored=${restored.contentToString()}")
+    }
+    println("PASS: 60 restored production voicing cases")
+}
+
 fun main(){
+    verifyRestoredVoicing()
     for(mode in 0..2)for(division in 6..9)markerTrain(division,mode)
     // Nearby frequencies differ by just half a cycle per delay period.
     // Quantify the change induced by feedback, relative to feedback zero;

@@ -3,7 +3,7 @@ import kotlin.math.*
 private const val RATE=48000
 private const val BLOCK=1024
 private fun runComparison(mode:Int,division:Int,fb:Int):Array<DoubleArray> {
-    val d=SchroederReverb(RATE)
+    val d=SchroederReverb(RATE, legacySpectralCleanup=true)
     val old=Baseline1509Processor(RATE)
     val input=ShortArray(BLOCK);val output=ShortArray(BLOCK);val reference=ShortArray(BLOCK)
     val frequencies=intArrayOf(200,1000,3200,10000)
@@ -69,5 +69,5 @@ fun main() {
         cases++
     }
     runComparison(0,5,90)
-    println("PASS: $cases progressive feedback spectral comparisons; first repeat, low feedback and SHORT calibrated against 1509")
+    println("PASS (historical spectral reference): $cases progressive feedback spectral comparisons; first repeat, low feedback and SHORT calibrated against 1509")
 }
