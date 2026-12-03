@@ -68,7 +68,40 @@ fun main(){
         if(!a.contentEquals(b))differences++
     }
     check(differences>100){"Historical voicing was not exercised"}
-    println("PASS: default PCM identity; historical sends preserve impulse timing; all ten divisions; historical 1174 voicing preserves applied phase and output ceiling")
+    // Real historical single-buffer output: check first and regenerated repeat
+    // positions, using settled controls and an isolated quiet impulse.
+    for(div in 0..9) for(mode in 0..2) {
+        val p=SchroederReverb(RATE,sendToneV10=true,historicalSelectableSend=true,historicalVoicing1174=true)
+        val input=ShortArray(B);val output=ShortArray(B)
+        fun tick(){p.process(input,output,B,0,50,420,14000,false,false,300,
+            delayMixPercent=70,delayBpm=120f,delayEnabled=true,delayDivision=div,
+            delayMode=mode,delayFeedbackPercent=90,delayTonePercent=50,
+            fxLowEnabled=false,fxMidEnabled=true,fxHighEnabled=true,fxPhaseOffsetMs=-12f)}
+        repeat(100){tick()}
+        val period=(RATE*0.5*fractions[div]).roundToInt()
+        val expectedFirst=period-576
+        val expectedSecond=expectedFirst+period
+        val peaks=IntArray(2);val positions=IntArray(2)
+        val blocks=(expectedSecond+256+B-1)/B
+        for(k in 0 until blocks){
+            input.fill(0);if(k==0)input[0]=8192
+            tick()
+            for(i in 0 until B){
+                val n=k*B+i
+                val value=abs(output[i].toInt())
+                if(n<expectedFirst-4)check(value==0){"Premature repeat: div "+div+" mode "+mode+" at "+n}
+                for(j in 0..1){
+                    val expected=if(j==0)expectedFirst else expectedSecond
+                    if(abs(n-expected)<=128 && value>peaks[j]){peaks[j]=value;positions[j]=n}
+                }
+            }
+        }
+        check(peaks[0]>0 && abs(positions[0]-expectedFirst)<=16){"First repeat displaced: "+div+"/"+mode+" "+positions[0]}
+        if(mode!=0)check(peaks[1]>0 && abs(positions[1]-positions[0]-period)<=16){"Regenerated repeat displaced: "+div+"/"+mode+" "+positions.joinToString()}
+        else check(peaks[1]==0){"Historical short should have one repeat"}
+        println("Historical single buffer "+div+"/"+mode+" peaks "+positions.joinToString()+" amplitudes "+peaks.joinToString())
+    }
+    println("PASS: historical single-buffer path; first and regenerated repeat timing in all ten divisions; unchanged phase and output ceiling")
 }
 
 // CI trial: historical voicing with unchanged phase path.

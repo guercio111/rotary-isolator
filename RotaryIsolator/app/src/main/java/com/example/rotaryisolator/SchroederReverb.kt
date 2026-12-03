@@ -376,6 +376,13 @@ internal class SchroederReverb(private val sampleRate: Int, private val legacySp
         val indexA = position.toInt().coerceIn(0, size - 1)
         val fraction = (position - indexA.toDouble()).toFloat().coerceIn(0f, 1f)
         val indexB = if (indexA >= size - 1) 0 else indexA + 1
+        // Original 1174 signal storage: one mixed, bounded delay history.
+        // Keep the modern read coordinates, phase correction and transition scheduler.
+        if (historicalVoicing1174) {
+            val a = delayBuffer[indexA]
+            val b = delayBuffer[indexB]
+            return a + (b - a) * fraction
+        }
         val direct = if (mode == 2) dubDirectBuffer else delayBuffer
         val a = direct[indexA] +
             if (delayRegenerationEpoch[indexA] == epoch) delayRegeneration[indexA] else 0f
@@ -392,7 +399,7 @@ internal class SchroederReverb(private val sampleRate: Int, private val legacySp
     private val fxMidHighSplit = LinkwitzRileySplit(sampleRate, 2500f)
     // Fast but click-safe V10-style band switching: ~6 ms time constant.
     // At 48 kHz this reaches ~95% of the new selection in about 18 ms.
-    private val fxBandSmoothing = (1.0 - exp(-1.0 / (sampleRate * 0.006))).toFloat()
+    private val fxBandSmoothing = (1.0 - exp(-1.0 / (sampleRate * (if (historicalVoicing1174) 0.035 else 0.006)))).toFloat()
     private var smoothedFxLow = 1f
     private var smoothedFxMid = 1f
     private var smoothedFxHigh = 1f
@@ -971,7 +978,11 @@ internal class SchroederReverb(private val sampleRate: Int, private val legacySp
             // loop. The OFF transition requests an 8 ms fade, then clears this
             // history; while OFF the read clock may advance but the buffer is
             // never rewritten or regenerated.
-            if (delayEnabled) {
+            if (delayEnabled && historicalVoicing1174) {
+                // Exact historical 1174 write equation, not split direct/Dub/epoch buffers.
+                delayBuffer[safeWriteIndex] =
+                    (x * 0.68f + delayFeedbackToneState * smoothedDelayFeedback).coerceIn(-0.88f, 0.88f)
+            } else if (delayEnabled) {
                 // Run the existing DUB send high-pass continuously, even
                 // in SHORT/LONG. No new filtering on their original send.
                 val dubInput = dubSendHighPassAlpha *
