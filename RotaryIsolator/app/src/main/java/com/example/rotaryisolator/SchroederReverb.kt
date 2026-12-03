@@ -290,6 +290,7 @@ internal class SchroederReverb(private val sampleRate: Int, private val legacySp
     // Signed trim is applied to the audible delay tap, not as a pre-delay.
     @Volatile private var smoothedFxPhaseOffsetSamples = 0f
     private var smoothedDelayMix = 0f
+    private var diagnosticReturnPolarity = 1f
 
     /** Actual smoothed FX send delay, in milliseconds, as applied by the audio thread. */
     fun getFxPhaseDelayMs(): Float = smoothedFxPhaseOffsetSamples * 1000f / sampleRate
@@ -524,7 +525,8 @@ internal class SchroederReverb(private val sampleRate: Int, private val legacySp
         reverbColorPercent: Int = 50,
         delaySyncOffsetMs: Float = 0f,
         fxPhaseOffsetMs: Float = 0f,
-        reverbBeatPercent: Int = 50
+        reverbBeatPercent: Int = 50,
+        invertDelayReturn: Boolean = false
     ) {
         if (delayResetRequested) {
             delayResetRequested = false
@@ -1112,8 +1114,18 @@ internal class SchroederReverb(private val sampleRate: Int, private val legacySp
                 }
             }
 
+            // Diagnostic A/B only, outside the regeneration and limiter detection.
+            // Both stereo channels have the same polarity; no additional delay tap.
+            // 20 ms linear transition avoids a discontinuity at the switch.
+            val polarityTarget = if (invertDelayReturn) -1f else 1f
+            val polarityStep = 100f / sampleRate
+            diagnosticReturnPolarity = if (diagnosticReturnPolarity < polarityTarget)
+                minOf(polarityTarget, diagnosticReturnPolarity + polarityStep)
+            else if (diagnosticReturnPolarity > polarityTarget)
+                maxOf(polarityTarget, diagnosticReturnPolarity - polarityStep)
+            else diagnosticReturnPolarity
             // Same final headroom boundary as Build 907.
-            val safe = (reverbReturn * reverbLimiter + delayReturn * delayLimiter)
+            val safe = (reverbReturn * reverbLimiter + delayReturn * delayLimiter * diagnosticReturnPolarity)
                 .coerceIn(-0.90f, 0.90f)
             output[i] = (safe * 32767f).toInt().coerceIn(-32768, 32767).toShort()
         }

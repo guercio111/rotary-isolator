@@ -249,6 +249,7 @@ class MainActivity : Activity() {
     private var captureRecord: android.media.AudioRecord? = null
     private var captureTrack: android.media.AudioTrack? = null
     private var parallelReverbProcessor: StereoFxProcessor? = null
+    @Volatile private var diagnosticInvertDelayReturn = false
     private var captureThread: Thread? = null
     @Volatile private var captureRunning = false
     // Prevent a new AudioRecord/AudioTrack pair from starting until the previous
@@ -2911,7 +2912,8 @@ class MainActivity : Activity() {
                                 true, true, true, // Full-spectrum SEND; old selectors are removed.
                                 reverbLowEnabled, reverbMidEnabled, reverbHighEnabled,
                                 reverbFeedbackPercent, 50, reverbColorPercent,
-                                delaySyncOffsetMs, currentFxPhaseOffsetMs(blockDivision, blockPeriod, blockManual), reverbBeatPercent
+                                delaySyncOffsetMs, currentFxPhaseOffsetMs(blockDivision, blockPeriod, blockManual), reverbBeatPercent,
+                                diagnosticInvertDelayReturn
                             )
                             fxAppliedPhaseDelayMs = processor.getFxPhaseDelayMs()
                             var written = 0
@@ -3371,6 +3373,17 @@ class MainActivity : Activity() {
         }
         defaultsRow.addView(defaultsSwitch)
         panel.addView(defaultsRow)
+        panel.addView(Switch(this).apply {
+            text = "TEST A/B • POLARITÀ DELAY INVERTITA"
+            isChecked = diagnosticInvertDelayReturn
+            setOnCheckedChangeListener { _, checked ->
+                diagnosticInvertDelayReturn = checked
+                android.widget.Toast.makeText(this@MainActivity,
+                    if (checked) "B: polarità ritorno Delay invertita" else "A: ritorno 1525 originale",
+                    android.widget.Toast.LENGTH_SHORT).show()
+            }
+        },LinearLayout.LayoutParams(-1,dp(54)))
+        panel.addView(label("Solo test del ritorno Delay: nessuna modifica a BPM, TIME, feedback o TONE. OFF = 1525.",12f,Color.LTGRAY))
         val limiterRow=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(8),dp(8),dp(8),dp(4))}
         limiterRow.addView(label("LIMITER",14f,Color.WHITE),LinearLayout.LayoutParams(0,dp(48),1f))
         val led=View(this).apply{background=android.graphics.drawable.GradientDrawable().apply{shape=android.graphics.drawable.GradientDrawable.OVAL;setColor(if(limiterOn)Color.rgb(40,220,90) else Color.rgb(75,75,75))}}
