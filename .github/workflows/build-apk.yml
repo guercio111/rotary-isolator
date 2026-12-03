@@ -69,6 +69,7 @@ jobs:
           cp RotaryIsolator/app/src/main/java/com/example/rotaryisolator/UiLayoutProfiles.kt extracted/RotaryIsolator/app/src/main/java/com/example/rotaryisolator/UiLayoutProfiles.kt
           cp RotaryIsolator/app/src/main/java/com/example/rotaryisolator/FreeLayoutHost.kt extracted/RotaryIsolator/app/src/main/java/com/example/rotaryisolator/FreeLayoutHost.kt
           cp RotaryIsolator/app/src/main/java/com/example/rotaryisolator/SchroederReverb.kt extracted/RotaryIsolator/app/src/main/java/com/example/rotaryisolator/SchroederReverb.kt
+          cp RotaryIsolator/app/src/main/java/com/example/rotaryisolator/StereoFxProcessor.kt extracted/RotaryIsolator/app/src/main/java/com/example/rotaryisolator/StereoFxProcessor.kt
           cp RotaryIsolator/app/src/main/java/com/example/rotaryisolator/AudioCaptureForegroundService.kt extracted/RotaryIsolator/app/src/main/java/com/example/rotaryisolator/AudioCaptureForegroundService.kt
           cp RotaryIsolator/app/src/main/java/com/example/rotaryisolator/BeatEngine.java extracted/RotaryIsolator/app/src/main/java/com/example/rotaryisolator/BeatEngine.java
           cp RotaryIsolator/app/src/main/java/com/example/rotaryisolator/FrameLatencyEstimator.java extracted/RotaryIsolator/app/src/main/java/com/example/rotaryisolator/FrameLatencyEstimator.java
@@ -215,6 +216,11 @@ jobs:
         run: |
           kotlinc RotaryIsolator/app/src/main/java/com/example/rotaryisolator/SchroederReverb.kt tests/RestoredLimiterTest.kt -include-runtime -d /tmp/frequalizer-restored-limiter.jar
           java -Xmx1g -jar /tmp/frequalizer-restored-limiter.jar
+
+      - name: Verify independent stereo processing and frame accounting
+        run: |
+          kotlinc RotaryIsolator/app/src/main/java/com/example/rotaryisolator/SchroederReverb.kt RotaryIsolator/app/src/main/java/com/example/rotaryisolator/StereoFxProcessor.kt tests/StereoFxProcessorTest.kt -include-runtime -d /tmp/stereo-processor.jar
+          java -Xmx1g -jar /tmp/stereo-processor.jar
 
       - name: Build APK
         run: |

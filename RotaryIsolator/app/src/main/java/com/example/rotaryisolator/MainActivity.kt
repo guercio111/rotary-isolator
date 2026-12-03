@@ -248,7 +248,7 @@ class MainActivity : Activity() {
     private var intentionallyStoppingProjection: android.media.projection.MediaProjection? = null
     private var captureRecord: android.media.AudioRecord? = null
     private var captureTrack: android.media.AudioTrack? = null
-    private var parallelReverbProcessor: SchroederReverb? = null
+    private var parallelReverbProcessor: StereoFxProcessor? = null
     private var captureThread: Thread? = null
     @Volatile private var captureRunning = false
     // Prevent a new AudioRecord/AudioTrack pair from starting until the previous
@@ -2790,11 +2790,11 @@ class MainActivity : Activity() {
             val format = android.media.AudioFormat.Builder()
                 .setEncoding(android.media.AudioFormat.ENCODING_PCM_16BIT)
                 .setSampleRate(sampleRate)
-                .setChannelMask(android.media.AudioFormat.CHANNEL_IN_MONO)
+                .setChannelMask(android.media.AudioFormat.CHANNEL_IN_STEREO)
                 .build()
             val minBuffer = android.media.AudioRecord.getMinBufferSize(
                 sampleRate,
-                android.media.AudioFormat.CHANNEL_IN_MONO,
+                android.media.AudioFormat.CHANNEL_IN_STEREO,
                 android.media.AudioFormat.ENCODING_PCM_16BIT
             )
             if (minBuffer <= 0) throw IllegalStateException("AudioRecord buffer non valido: $minBuffer")
@@ -2806,7 +2806,7 @@ class MainActivity : Activity() {
                 .build()
             val record = android.media.AudioRecord.Builder()
                 .setAudioFormat(format)
-                .setBufferSizeInBytes(maxOf(minBuffer * 2, 8192))
+                .setBufferSizeInBytes(maxOf(minBuffer * 2, 16384))
                 .setAudioPlaybackCaptureConfig(config)
                 .build()
             if (record.state != android.media.AudioRecord.STATE_INITIALIZED) {
@@ -2814,14 +2814,14 @@ class MainActivity : Activity() {
                 throw IllegalStateException("AudioRecord non inizializzato sul dispositivo")
             }
             val minOut = android.media.AudioTrack.getMinBufferSize(
-                sampleRate, android.media.AudioFormat.CHANNEL_OUT_MONO,
+                sampleRate, android.media.AudioFormat.CHANNEL_OUT_STEREO,
                 android.media.AudioFormat.ENCODING_PCM_16BIT
             )
             if (minOut <= 0) throw IllegalStateException("AudioTrack buffer non valido: $minOut")
             val outputFormat = android.media.AudioFormat.Builder()
                 .setEncoding(android.media.AudioFormat.ENCODING_PCM_16BIT)
                 .setSampleRate(sampleRate)
-                .setChannelMask(android.media.AudioFormat.CHANNEL_OUT_MONO)
+                .setChannelMask(android.media.AudioFormat.CHANNEL_OUT_STEREO)
                 .build()
             // Route the wet return as normal media so it follows the selected
             // music output (including Bluetooth). The capture config excludes
@@ -2833,7 +2833,7 @@ class MainActivity : Activity() {
             val track = android.media.AudioTrack.Builder()
                 .setAudioAttributes(outputAttributes)
                 .setAudioFormat(outputFormat)
-                .setBufferSizeInBytes(maxOf(minOut * 2, 8192))
+                .setBufferSizeInBytes(maxOf(minOut * 2, 16384))
                 .setTransferMode(android.media.AudioTrack.MODE_STREAM)
                 .build()
             if (track.state != android.media.AudioTrack.STATE_INITIALIZED) {
@@ -2841,19 +2841,20 @@ class MainActivity : Activity() {
                 throw IllegalStateException("AudioTrack non inizializzato sull'uscita audio")
             }
             captureTrack = track
-            parallelReverbProcessor = SchroederReverb(sampleRate, sendToneV10 = true)
+            parallelReverbProcessor = StereoFxProcessor(sampleRate)
             clearFxLatencyCalibration()
             fxAppliedPhaseDelayMs = 0f
             handler.post { refreshFxPhaseUi() }
             captureRecord = record
             track.play()
             record.startRecording()
-            captureDiag("I/O avviato: rate=$sampleRate minInBuffer=$minBuffer inBuffer=${maxOf(minBuffer * 2, 8192)} minOutBuffer=$minOut outBuffer=${maxOf(minOut * 2, 8192)} recordState=${record.state} recordingState=${record.recordingState} trackState=${track.state} playState=${track.playState}")
+            captureDiag("I/O avviato: rate=$sampleRate minInBuffer=$minBuffer inBuffer=${maxOf(minBuffer * 2, 16384)} minOutBuffer=$minOut outBuffer=${maxOf(minOut * 2, 16384)} recordState=${record.state} recordingState=${record.recordingState} trackState=${track.state} playState=${track.playState}")
             captureRunning = true
             captureThread = Thread({
                 // Smaller audio blocks reduce FX band-switch command latency without changing BPM logic.
-                val buffer = ShortArray(1024)
-                val wetBuffer = ShortArray(buffer.size)
+                val buffer = ShortArray(1024) // unchanged mono BPM block
+                val stereoBuffer = ShortArray(buffer.size * 2)
+                val wetBuffer = ShortArray(stereoBuffer.size)
                 val processor = parallelReverbProcessor ?: return@Thread
                 var lastUi = 0L
                 var lastReadCompleted = 0L
@@ -2871,7 +2872,8 @@ class MainActivity : Activity() {
                 try {
                     while (captureRunning) {
                         val readStarted = android.os.SystemClock.elapsedRealtime()
-                        val count = record.read(buffer, 0, buffer.size)
+                        val shortCount = record.read(stereoBuffer, 0, stereoBuffer.size)
+                        val count = if (shortCount > 0) StereoFxProcessor.frames(shortCount) else shortCount
                         val readCompleted = android.os.SystemClock.elapsedRealtime()
                         if (lastReadCompleted > 0L && readCompleted - lastReadCompleted > 100L) {
                             captureDiag("GAP tra letture AudioRecord: ${readCompleted - lastReadCompleted}ms; readDuration=${readCompleted - readStarted}ms count=$count recordState=${record.state} recordingState=${record.recordingState} trackPlayState=${track.playState}")
@@ -2883,6 +2885,7 @@ class MainActivity : Activity() {
                             // capture PCM. Do this before FX DSP and blocking AudioTrack
                             // writes so FX-band changes/output backpressure cannot delay
                             // the detector's streaming timeline.
+                            StereoFxProcessor.downmix(stereoBuffer, buffer, count)
                             processValidatedBpm(buffer, count, readCompleted)
                             captureRestartAttempts = 0
                             var peak = 0
@@ -2901,7 +2904,7 @@ class MainActivity : Activity() {
                             val blockManualMs = manualDelayTimeMs(blockMode)
                             val blockPeriod = if (blockManual) blockManualMs else fxPeriodMsForDivision(blockDivision, blockBpm)
                             processor.process(
-                                buffer, wetBuffer, count,
+                                stereoBuffer, wetBuffer, count,
                                 reverbMix, reverbSize, reverbHpHz, reverbLpHz, false,
                                 reverbOn, reverbFadeMs, delayMix, blockBpm,
                                 delayOn, delayFadeMs, blockDivision, blockManualMs, blockManual, blockMode, delayFeedbackPercent, delayTonePercent,
@@ -2912,14 +2915,14 @@ class MainActivity : Activity() {
                             )
                             fxAppliedPhaseDelayMs = processor.getFxPhaseDelayMs()
                             var written = 0
-                            while (written < count && captureRunning) {
+                            while (written < shortCount && captureRunning) {
                                 val writeStarted = android.os.SystemClock.elapsedRealtime()
-                                val n = track.write(wetBuffer, written, count - written, android.media.AudioTrack.WRITE_BLOCKING)
+                                val n = track.write(wetBuffer, written, shortCount - written, android.media.AudioTrack.WRITE_BLOCKING)
                                 val writeDuration = android.os.SystemClock.elapsedRealtime() - writeStarted
-                                if (writeDuration > 80L || n <= 0) captureDiag("AudioTrack.write: n=$n duration=${writeDuration}ms written=$written/$count trackState=${track.state} playState=${track.playState}")
+                                if (writeDuration > 80L || n <= 0) captureDiag("AudioTrack.write: n=$n duration=${writeDuration}ms written=$written/$shortCount trackState=${track.state} playState=${track.playState}")
                                 if (n <= 0) throw IllegalStateException("AudioTrack write non riuscita: $n")
                                 written += n
-                                outputFramesWritten += n.toLong()
+                                outputFramesWritten += StereoFxProcessor.frames(n).toLong()
                             }
 
                             // Calibrate transport using matching frame ordinals, not
@@ -3013,7 +3016,7 @@ class MainActivity : Activity() {
                                 lastUi = now
                                 handler.post {
                                     captureStatusView?.text =
-                                        "REVERB PARALLELO ATTIVO • 48 kHz mono\n" +
+                                        "REVERB PARALLELO ATTIVO • 48 kHz stereo\n" +
                                         "Ingresso Morphe RMS: ${"%.1f".format(rmsDb)} dBFS\n" +
                                         "Picco: ${"%.1f".format(peakDb)} dBFS\n" +
                                         "DISSOLVENZA: ${"%.1f".format(reverbFadeMs / 1000f)} s • ${if (reverbOn) "ON" else "OFF"}\n\n" +
