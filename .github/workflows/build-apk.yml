@@ -227,6 +227,11 @@ jobs:
           kotlinc RotaryIsolator/app/src/main/java/com/example/rotaryisolator/SchroederReverb.kt RotaryIsolator/app/src/main/java/com/example/rotaryisolator/StereoFxProcessor.kt tests/HistoricalSelectableSendTest.kt -include-runtime -d /tmp/historical-selectable-send.jar
           java -Xmx1g -jar /tmp/historical-selectable-send.jar
 
+      - name: Verify restored 1506 audio with current phase path
+        run: |
+          kotlinc RotaryIsolator/app/src/main/java/com/example/rotaryisolator/SchroederReverb.kt RotaryIsolator/app/src/main/java/com/example/rotaryisolator/StereoFxProcessor.kt tests/Restored1506AudioTest.kt -include-runtime -d /tmp/restored1506.jar
+          java -Xmx1g -jar /tmp/restored1506.jar
+
       - name: Build APK
         run: |
           cd extracted/RotaryIsolator

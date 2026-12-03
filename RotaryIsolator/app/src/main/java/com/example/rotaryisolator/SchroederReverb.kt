@@ -16,7 +16,7 @@ import kotlin.math.pow
  * replaces the audible parallel-comb character of the previous experiment.
  * Input and output all-pass diffusion soften the onset and merge the late tail.
  */
-internal class SchroederReverb(private val sampleRate: Int, private val legacySpectralCleanup: Boolean = false, private val sendToneV10: Boolean = false, private val historicalSelectableSend: Boolean = false, private val historicalVoicing1174: Boolean = false, private val isolateHistoricalMemory: Boolean = false) {
+internal class SchroederReverb(private val sampleRate: Int, private val legacySpectralCleanup: Boolean = false, private val sendToneV10: Boolean = false, private val historicalSelectableSend: Boolean = false, private val historicalVoicing1174: Boolean = false, private val isolateHistoricalMemory: Boolean = false, private val restored1506Audio: Boolean = false) {
     // Experimental SEND tone: two stable, topology-preserving Butterworth
     // sections. The wet return alone is filtered; the delay loop never sees TONE.
     internal class SendTone(private val rate: Int) {
@@ -1045,7 +1045,7 @@ internal class SchroederReverb(private val sampleRate: Int, private val legacySp
                 // spectral shaping remains available only for explicit A/B tests.
                 delayRegeneration[safeWriteIndex] = if (legacySpectralCleanup) {
                     cleanRegeneration + presenceBlend * (filteredRegeneration - cleanRegeneration)
-                } else feedbackContribution
+                } else if (restored1506Audio) cleanRegeneration else feedbackContribution
                 delayRegenerationEpoch[safeWriteIndex] = feedbackEpoch
             } else {
                 // Inactive positions must not expose stale samples after wrap.
@@ -1109,7 +1109,7 @@ internal class SchroederReverb(private val sampleRate: Int, private val legacySp
             // Outside the loop: feedback decay, delay time and clock are unchanged.
             // The existing 0.85 peak limiter still owns the output ceiling.
             val delayReturn = cleanDelayTone * smoothedDelayMix * 1.28f *
-                smoothedDelayOutputGain * delayResetGain * (if (historicalVoicing1174) 1f else 1.1220185f)
+                smoothedDelayOutputGain * delayResetGain * (if (historicalVoicing1174 || restored1506Audio) 1f else 1.1220185f)
 
             // Restore Build 907's proven independent return limiters.
             // Each limiter responds only to its own effect; Delay peaks cannot duck Reverb.
