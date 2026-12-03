@@ -16,10 +16,10 @@ import kotlin.math.pow
  * replaces the audible parallel-comb character of the previous experiment.
  * Input and output all-pass diffusion soften the onset and merge the late tail.
  */
-internal class SchroederReverb(private val sampleRate: Int, private val legacySpectralCleanup: Boolean = false, private val sendToneV10: Boolean = false, private val historicalSelectableSend: Boolean = false, private val historicalVoicing1174: Boolean = false) {
+internal class SchroederReverb(private val sampleRate: Int, private val legacySpectralCleanup: Boolean = false, private val sendToneV10: Boolean = false, private val historicalSelectableSend: Boolean = false, private val historicalVoicing1174: Boolean = false, private val boundedReturnTone: Boolean = false) {
     // Experimental SEND tone: two stable, topology-preserving Butterworth
     // sections. The wet return alone is filtered; the delay loop never sees TONE.
-    internal class SendTone(private val rate: Int) {
+    internal class SendTone(private val rate: Int, private val bounded: Boolean = false) {
         private class Section {
             private var z1 = 0.0
             private var z2 = 0.0
@@ -48,7 +48,17 @@ internal class SchroederReverb(private val sampleRate: Int, private val legacySp
         private var hpMix = 0.0
         private var targetLpMix = 0.0
         private var targetHpMix = 0.0
+        // Complementary first-order shelves: at either endpoint the attenuated
+        // part retains at least half amplitude. No resonant filter or delay.
+        private val shelfAlpha = 1.0 - exp(-2.0 * PI * 1800.0 / rate)
+        private var shelfLow = 0.0
+        private var shelfPosition = 0.0
+        private var shelfTarget = 0.0
         fun prepare(percent: Int) {
+            if (bounded) {
+                shelfTarget = (percent.coerceIn(0,100) - 50) / 50.0
+                return
+            }
             val p = percent.coerceIn(0,100)
             val left = ((50 - p) / 50.0).coerceIn(0.0,1.0)
             val right = ((p - 50) / 50.0).coerceIn(0.0,1.0)
@@ -61,6 +71,14 @@ internal class SchroederReverb(private val sampleRate: Int, private val legacySp
             targetHpMix = h*h*(3-2*h)
         }
         fun tick(x: Float): Float {
+            if (bounded) {
+                shelfLow += shelfAlpha * (x - shelfLow)
+                shelfPosition += smoothing * (shelfTarget - shelfPosition)
+                if (abs(shelfPosition) < 1e-7) return x
+                val attenuation = 0.5 * abs(shelfPosition)
+                val component = if (shelfPosition < 0.0) x - shelfLow else shelfLow
+                return (x - attenuation * component).toFloat()
+            }
             lpG += (targetLpG - lpG) * smoothing
             hpG += (targetHpG - hpG) * smoothing
             lpMix += (targetLpMix - lpMix) * smoothing
@@ -71,12 +89,13 @@ internal class SchroederReverb(private val sampleRate: Int, private val legacySp
             return (x + lpMix * (l - x) + hpMix * (h - x)).toFloat()
         }
         fun clear() {
+            shelfLow = 0.0; shelfPosition = shelfTarget
             lp.clear(); hp.clear()
             lpG = targetLpG; hpG = targetHpG
             lpMix = targetLpMix; hpMix = targetHpMix
         }
     }
-    private val sendTone = SendTone(sampleRate)
+    private val sendTone = SendTone(sampleRate, boundedReturnTone)
     private class AllPass(delay: Int, private val coefficient: Float) {
         private val data = FloatArray(delay.coerceAtLeast(1))
         private var index = 0

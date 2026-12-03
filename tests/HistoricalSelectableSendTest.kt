@@ -101,7 +101,43 @@ fun main(){
         else check(peaks[1]==0){"Historical short should have one repeat"}
         println("Historical single buffer "+div+"/"+mode+" peaks "+positions.joinToString()+" amplitudes "+peaks.joinToString())
     }
-    println("PASS: historical single-buffer path; first and regenerated repeat timing in all ten divisions; unchanged phase and output ceiling")
+    // TONE is a return-only shelf, with exact neutral identity and bounded
+    // attenuation at every frequency. Sweep both endpoints and intermediate values.
+    for(freq in doubleArrayOf(100.0,250.0,700.0,1300.0,1800.0,3100.0,6700.0,12000.0,19000.0)){
+        for(tone in 0..100 step 10){
+            val old=SchroederReverb.SendTone(RATE)
+            val fresh=SchroederReverb.SendTone(RATE,true)
+            old.prepare(tone);fresh.prepare(tone)
+            var inputEnergy=0.0;var oldEnergy=0.0;var freshEnergy=0.0
+            for(n in 0 until RATE){
+                val x=(0.2*sin(2*PI*freq*n/RATE)).toFloat()
+                val a0=old.tick(x);val b0=fresh.tick(x)
+                if(tone==50)check(a0==x && b0==x){"Neutral PCM changed"}
+                if(n>=RATE/2){inputEnergy+=x*x;oldEnergy+=a0*a0;freshEnergy+=b0*b0}
+            }
+            val ratio=sqrt(freshEnergy/inputEnergy)
+            check(ratio>=0.499 && ratio<=1.001){"Shelf gain out of range: "+freq+"/"+tone+" "+ratio}
+            if(tone==0||tone==100)println("Tone endpoint "+freq+"/"+tone+" old dB="+20*log10(sqrt(oldEnergy/inputEnergy).coerceAtLeast(1e-12))+" new dB="+20*log10(ratio))
+        }
+    }
+    // Production profile at center must remain bit-identical to 1536,
+    // including moving divisions, phase, feedback and effect selection.
+    val oldProfile=StereoFxProcessor(RATE,historicalSelectableSend=true,historicalVoicing1174=true)
+    val newProfile=StereoFxProcessor(RATE,historicalSelectableSend=true,historicalVoicing1174=true,boundedReturnTone=true)
+    for(k in 0 until 1050){
+        for(i in 0 until B){
+            val n=k*B+i
+            dry[2*i]=(4000*sin(2*PI*131*n/RATE)+2000*sin(2*PI*1700*n/RATE)).roundToInt().toShort()
+            dry[2*i+1]=(3200*sin(2*PI*377*n/RATE)+1200*sin(2*PI*3900*n/RATE)).roundToInt().toShort()
+        }
+        val mode=(k/350)%3;val div=(k/35)%10;val fb=if(k%70<35)0 else 90
+        val phase=if(k%13<6)-5f else 2f
+        if(k%173==0){oldProfile.requestDelayReset();newProfile.requestDelayReset()}
+        run(oldProfile,a,6,div,mode,fb,phase);run(newProfile,b,6,div,mode,fb,phase)
+        check(a.contentEquals(b)){"1536 neutral PCM changed at "+k}
+        check(oldProfile.getFxPhaseDelayMs()==newProfile.getFxPhaseDelayMs())
+    }
+    println("PASS: bounded tone endpoints, exact neutral 1536 PCM identity across all ten divisions; historical repeat timing preserved")
 }
 
 // CI trial: historical voicing with unchanged phase path.
