@@ -16,7 +16,7 @@ import kotlin.math.pow
  * replaces the audible parallel-comb character of the previous experiment.
  * Input and output all-pass diffusion soften the onset and merge the late tail.
  */
-internal class SchroederReverb(private val sampleRate: Int, private val legacySpectralCleanup: Boolean = false, private val sendToneV10: Boolean = false, private val historicalSelectableSend: Boolean = false) {
+internal class SchroederReverb(private val sampleRate: Int, private val legacySpectralCleanup: Boolean = false, private val sendToneV10: Boolean = false, private val historicalSelectableSend: Boolean = false, private val historicalVoicing1174: Boolean = false) {
     // Experimental SEND tone: two stable, topology-preserving Butterworth
     // sections. The wet return alone is filtered; the delay loop never sees TONE.
     internal class SendTone(private val rate: Int) {
@@ -554,7 +554,11 @@ internal class SchroederReverb(private val sampleRate: Int, private val legacySp
         // FEEDBACK starts at true zero. SHORT uses a gentler early response
         // so small knob movements are useful, while retaining its restrained cap.
         val feedbackControl = delayFeedbackPercent.coerceIn(0, 90) / 90f
-        val modeFeedback = when (mode) {
+        val modeFeedback = if (historicalVoicing1174) when (mode) {
+            0 -> 0f
+            1 -> (0.42f + feedbackControl * 0.25f).coerceIn(0.42f, 0.67f)
+            else -> (0.28f + feedbackControl * 0.48f).coerceIn(0.28f, 0.76f)
+        } else when (mode) {
             // SHORT: restrained regeneration with a more usable lower half of the dial.
             0 -> (0.20f * Math.pow(feedbackControl.toDouble(), 1.35).toFloat())
                 .coerceIn(0f, 0.20f)
@@ -583,8 +587,12 @@ internal class SchroederReverb(private val sampleRate: Int, private val legacySp
         val toneResponse = tone * tone * (3f - 2f * tone)
         // Shared nominal injection and output calibration across all voicings.
         // Feedback and spectrum define their character, not compensating boosts.
-        val delayInputGain = 0.70f
-        val delayToneHz = when (mode) {
+        val delayInputGain = if (historicalVoicing1174) 0.68f else 0.70f
+        val delayToneHz = if (historicalVoicing1174) when (mode) {
+            0 -> 14000f + tone * 4000f
+            1 -> 6500f + tone * 8000f
+            else -> 700f + tone * 6000f
+        } else when (mode) {
             // SHORT remains bright, but has enough cutoff range to make the
             // whole TONE travel clearly useful without changing its midpoint.
             0 -> 12000f + toneResponse * 9000f
@@ -594,14 +602,14 @@ internal class SchroederReverb(private val sampleRate: Int, private val legacySp
             // the regenerating repeats rather than merely lowering their level.
             else -> 4200f + toneResponse * 7800f
         }
-        val targetModeOutputGain = 1.00f
+        val targetModeOutputGain = if (historicalVoicing1174 && mode == 1) 1.16f else 1.00f
         val delayToneAlpha = (1f - exp((-2.0 * PI * delayToneHz / sampleRate).toFloat())).coerceIn(0.001f, 1f)
         // DUB TONE adapts the RMX filter-width range: narrow/darker at the
         // bottom of the control, normal through its middle, wide/brighter at top.
         // The first repeat stays more open than the recirculating feedback.
         // Apply the progressive TONE curve only inside the regeneration path.
         // The first audible beat-locked tap keeps Build 1404's exact filter.
-        val delayFeedbackToneHz = when (mode) {
+        val delayFeedbackToneHz = if (historicalVoicing1174) delayToneHz else when (mode) {
             0 -> 15000f + toneResponse * 3000f
             1 -> 8000f + toneResponse * 7500f
             else -> 1300f + toneResponse * 6500f
@@ -970,7 +978,10 @@ internal class SchroederReverb(private val sampleRate: Int, private val legacySp
                     (dubSendHighPassY + x - dubSendHighPassX)
                 dubSendHighPassX = x
                 dubSendHighPassY = dubInput
-                val feedbackContribution = if (mode == 2) {
+                val feedbackContribution = if (historicalVoicing1174) {
+                    // Historical single low-pass loop; retain modern buffer epochs, taps and timing.
+                    delayFeedbackToneState * smoothedDelayFeedback
+                } else if (mode == 2) {
                     // One beat-locked tap only. Dub's voice is created by
                     // the colored feedback path, never by parallel delay heads.
                     val dubHighPassed = dubHighPassAlpha *
@@ -1007,7 +1018,7 @@ internal class SchroederReverb(private val sampleRate: Int, private val legacySp
                     amount * amount * (3f - 2f * amount)
                 }
                 delayBuffer[safeWriteIndex] = x * smoothedDelayInputGain
-                dubDirectBuffer[safeWriteIndex] = dubInput * smoothedDelayInputGain
+                dubDirectBuffer[safeWriteIndex] = (if (historicalVoicing1174) x else dubInput) * smoothedDelayInputGain
                 // Restore the pre-cleanup 1504 regeneration path. The historical
                 // spectral shaping remains available only for explicit A/B tests.
                 delayRegeneration[safeWriteIndex] = if (legacySpectralCleanup) {
@@ -1076,7 +1087,7 @@ internal class SchroederReverb(private val sampleRate: Int, private val legacySp
             // Outside the loop: feedback decay, delay time and clock are unchanged.
             // The existing 0.85 peak limiter still owns the output ceiling.
             val delayReturn = cleanDelayTone * smoothedDelayMix * 1.28f *
-                smoothedDelayOutputGain * delayResetGain * 1.1220185f
+                smoothedDelayOutputGain * delayResetGain * (if (historicalVoicing1174) 1f else 1.1220185f)
 
             // Restore Build 907's proven independent return limiters.
             // Each limiter responds only to its own effect; Delay peaks cannot duck Reverb.

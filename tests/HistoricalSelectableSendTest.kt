@@ -49,5 +49,24 @@ fun main(){
         check(results[1]==results[0] && abs(results[2]-results[0])<=2){"Historical send impulse peak moved: "+div+" "+results.joinToString()}
         println("Division "+div+" peaks "+results.joinToString())
     }
-    println("PASS: default PCM identity; historical sends preserve impulse timing; all ten divisions")
+    // Exercise the historical voicing separately; no clock or phase-path modification.
+    val modern=StereoFxProcessor(RATE,historicalSelectableSend=true)
+    val historical=StereoFxProcessor(RATE,historicalSelectableSend=true,historicalVoicing1174=true)
+    var differences=0
+    for(k in 0 until 1050){
+        for(i in 0 until B){
+            val n=k*B+i
+            dry[2*i]=(2500*sin(2*PI*131*n/RATE)+1700*sin(2*PI*3700*n/RATE)).roundToInt().toShort()
+            dry[2*i+1]=(2100*sin(2*PI*377*n/RATE)+1000*sin(2*PI*5100*n/RATE)).roundToInt().toShort()
+        }
+        val mode=(k/350)%3;val div=(k/35)%10;val fb=if(k%70<35)0 else 90
+        val phase=if(k%13<6)-5f else 2f
+        if(k%173==0){modern.requestDelayReset();historical.requestDelayReset()}
+        run(modern,a,6,div,mode,fb,phase);run(historical,b,6,div,mode,fb,phase)
+        check(modern.getFxPhaseDelayMs()==historical.getFxPhaseDelayMs()){"Historical voicing changed phase"}
+        for(i in b.indices)check(abs(b[i].toInt())<=29491)
+        if(!a.contentEquals(b))differences++
+    }
+    check(differences>100){"Historical voicing was not exercised"}
+    println("PASS: default PCM identity; historical sends preserve impulse timing; all ten divisions; historical 1174 voicing preserves applied phase and output ceiling")
 }
