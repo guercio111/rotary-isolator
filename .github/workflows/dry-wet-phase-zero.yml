@@ -1,0 +1,20 @@
+name: Diagnose zero-feedback dry wet phase
+on:
+  push:
+    branches:
+      - diagnostic/1524-dry-wet-phase-zero
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Run actual 1524 wet DSP and simulated dry mix
+        run: |
+          kotlinc RotaryIsolator/app/src/main/java/com/example/rotaryisolator/SchroederReverb.kt tests/DryWetPhaseZeroTest.kt -include-runtime -d /tmp/dry-wet-zero.jar
+          java -Xmx1g -jar /tmp/dry-wet-zero.jar
