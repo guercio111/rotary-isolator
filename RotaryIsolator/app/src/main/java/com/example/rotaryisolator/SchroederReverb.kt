@@ -1091,16 +1091,25 @@ internal class SchroederReverb(private val sampleRate: Int, private val legacySp
             // modulation, no change to the regeneration coefficient and no
             // additional audio latency. Use headroom below the final clamp
             // so loud repeats do not repeatedly hit the hard boundary.
-            val delayCeiling = 0.85f
-            val delayTargetGain = if (delayMagnitude > delayCeiling) delayCeiling / delayMagnitude else 1f
-            if (delayTargetGain < delayLimiter) {
-                delayLimiter = delayTargetGain
-                delayPeakHoldRemaining = delayPeakHoldSamples
-            } else if (delayPeakHoldRemaining > 0) {
-                delayPeakHoldRemaining--
+            if (sendToneV10) {
+                // Build 1501 return limiter: exact original threshold and recovery.
+                // Keep 1523 return calibration, feedback, delay taps and SEND TONE.
+                val delayTargetGain = if (delayMagnitude > 0.90f) 0.90f / delayMagnitude else 1f
+                delayLimiter = if (delayTargetGain < delayLimiter) delayTargetGain
+                    else delayLimiter + (1f - delayLimiter) * 0.002f
             } else {
-                delayLimiter = minOf(delayTargetGain,
-                    delayLimiter + (1f - delayLimiter) * delayPeakRelease)
+                // Historical path retained for earlier comparison tests.
+                val delayCeiling = 0.85f
+                val delayTargetGain = if (delayMagnitude > delayCeiling) delayCeiling / delayMagnitude else 1f
+                if (delayTargetGain < delayLimiter) {
+                    delayLimiter = delayTargetGain
+                    delayPeakHoldRemaining = delayPeakHoldSamples
+                } else if (delayPeakHoldRemaining > 0) {
+                    delayPeakHoldRemaining--
+                } else {
+                    delayLimiter = minOf(delayTargetGain,
+                        delayLimiter + (1f - delayLimiter) * delayPeakRelease)
+                }
             }
 
             // Same final headroom boundary as Build 907.

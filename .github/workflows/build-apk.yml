@@ -211,6 +211,11 @@ jobs:
           kotlinc RotaryIsolator/app/src/main/java/com/example/rotaryisolator/SchroederReverb.kt tests/SendToneTest.kt -include-runtime -d /tmp/frequalizer-send-tone.jar
           java -Xmx1g -jar /tmp/frequalizer-send-tone.jar
 
+      - name: Verify restored 1501 limiter in production SEND
+        run: |
+          kotlinc RotaryIsolator/app/src/main/java/com/example/rotaryisolator/SchroederReverb.kt tests/RestoredLimiterTest.kt -include-runtime -d /tmp/frequalizer-restored-limiter.jar
+          java -Xmx1g -jar /tmp/frequalizer-restored-limiter.jar
+
       - name: Build APK
         run: |
           cd extracted/RotaryIsolator
