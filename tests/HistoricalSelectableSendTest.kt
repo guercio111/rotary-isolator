@@ -105,3 +105,5 @@ fun main(){
 }
 
 // CI trial: historical voicing with unchanged phase path.
+
+// CI trial: historical single-buffer repeat-position regression.
