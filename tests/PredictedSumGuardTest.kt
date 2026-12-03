@@ -31,3 +31,5 @@ fun main(){
     check(w.all{it==2000.toShort()})
     println("PASS: predicted aligned peaks "+before+" -> "+after+"; normal bypass exact; quiet repeats unity")
 }
+
+// Optional comparison only, original audio path remains available.
