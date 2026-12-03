@@ -249,6 +249,7 @@ class MainActivity : Activity() {
     private var captureRecord: android.media.AudioRecord? = null
     private var captureTrack: android.media.AudioTrack? = null
     private var parallelReverbProcessor: StereoFxProcessor? = null
+    private val dryWetDiagnostic = java.util.concurrent.atomic.AtomicReference<DryWetDiagnostic?>(null)
     private var captureThread: Thread? = null
     @Volatile private var captureRunning = false
     // Prevent a new AudioRecord/AudioTrack pair from starting until the previous
@@ -2914,6 +2915,11 @@ class MainActivity : Activity() {
                                 delaySyncOffsetMs, currentFxPhaseOffsetMs(blockDivision, blockPeriod, blockManual), reverbBeatPercent
                             )
                             fxAppliedPhaseDelayMs = processor.getFxPhaseDelayMs()
+                            val diagnostic = dryWetDiagnostic.get()
+                            if (diagnostic != null && diagnostic.append(stereoBuffer, wetBuffer, shortCount) &&
+                                dryWetDiagnostic.compareAndSet(diagnostic, null)) {
+                                exportDryWetDiagnostic(diagnostic)
+                            }
                             var written = 0
                             while (written < shortCount && captureRunning) {
                                 val writeStarted = android.os.SystemClock.elapsedRealtime()
@@ -3043,6 +3049,7 @@ class MainActivity : Activity() {
     // release either object while the capture worker may still be using it.
     // Cleanup runs off the UI thread and completes only after the worker exits.
     private fun releaseCaptureIoOnly() {
+        dryWetDiagnostic.set(null)
         captureRunning = false
 
         // A cleanup worker already owns the detached streams. Do not release them twice.
@@ -3347,6 +3354,43 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun exportDryWetDiagnostic(diagnostic: DryWetDiagnostic) {
+        Thread({
+            var uri: android.net.Uri? = null
+            try {
+                val stats = diagnostic.stats()
+                val values = android.content.ContentValues().apply {
+                    put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, "FREQUALIZER_TEST_DRY_WET_" + System.currentTimeMillis() + ".wav")
+                    put(android.provider.MediaStore.MediaColumns.MIME_TYPE, "audio/wav")
+                    put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, android.os.Environment.DIRECTORY_DOWNLOADS)
+                    put(android.provider.MediaStore.MediaColumns.IS_PENDING, 1)
+                }
+                val resolver = contentResolver
+                val dest = resolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                    ?: error("Creazione WAV non riuscita")
+                uri = dest
+                resolver.openOutputStream(dest)?.buffered()?.use { diagnostic.writeWav(it) }
+                    ?: error("Scrittura WAV non riuscita")
+                resolver.update(dest, android.content.ContentValues().apply {
+                    put(android.provider.MediaStore.MediaColumns.IS_PENDING, 0)
+                }, null, null)
+                val peakDb = 20.0 * kotlin.math.log10(maxOf(1,stats.peak)/32768.0)
+                val overPercent = 100.0 * stats.over / stats.total
+                handler.post {
+                    if (!isFinishing && !isDestroyed) AlertDialog.Builder(this)
+                        .setTitle("TEST DRY/WET PRONTO")
+                        .setMessage("WAV salvato in Download. Metti in pausa Morphe e disattiva gli effetti prima di ascoltarlo.\\n\\n0–12 s: originale\\n13–25 s: solo effetto\\n26–38 s: somma controllata\\n\\nLatenza stimata: " +
+                            "%.1f".format(diagnostic.latencyMs) + " ms\\nPicco somma teorica: " + "%.1f".format(peakDb) +
+                            " dBFS\\nCampioni oltre 0 dBFS: " + "%.2f".format(overPercent) + "%")
+                        .setPositiveButton("OK",null).show()
+                }
+            } catch (t: Throwable) {
+                uri?.let { try { contentResolver.delete(it,null,null) } catch (_:Throwable) {} }
+                handler.post { android.widget.Toast.makeText(this,"Test WAV: " + t.message,android.widget.Toast.LENGTH_LONG).show() }
+            }
+        }, "Frequalizer-DryWetExport").start()
+    }
+
     private fun showOptions(){
         val panel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(18),dp(8),dp(18),dp(4))}
         val names=listOf("Controlli EQ","Controlli Isolator","Controlli Filtri","Controlli Gain","Personalizza colori")
@@ -3371,6 +3415,27 @@ class MainActivity : Activity() {
         }
         defaultsRow.addView(defaultsSwitch)
         panel.addView(defaultsRow)
+        panel.addView(Button(this).apply {
+            text = "TEST DRY/WET • REGISTRA 12 s"
+            setOnClickListener {
+                if (android.os.Build.VERSION.SDK_INT < 29 || !captureRunning || !delayOn ||
+                    !fxOutputLatencyMs.isFinite() || fxOutputLatencyMs !in 0f..2000f) {
+                    android.widget.Toast.makeText(this@MainActivity,"Avvia Delay e attendi una misura valida della latenza",android.widget.Toast.LENGTH_LONG).show()
+                } else if (dryWetDiagnostic.get() != null) {
+                    android.widget.Toast.makeText(this@MainActivity,"Test già in registrazione",android.widget.Toast.LENGTH_SHORT).show()
+                } else {
+                    AlertDialog.Builder(this@MainActivity).setTitle("Test audio locale")
+                        .setMessage("Registra 12 secondi di audio originale e ritorno effetti in un WAV locale. Nessun invio online. Mantieni musica, fase e controlli fermi fino alla fine.")
+                        .setNegativeButton("ANNULLA",null)
+                        .setPositiveButton("REGISTRA") { _,_ ->
+                            if (captureRunning && delayOn && fxOutputLatencyMs.isFinite() && fxOutputLatencyMs in 0f..2000f) {
+                                dryWetDiagnostic.compareAndSet(null,DryWetDiagnostic(fxOutputLatencyMs))
+                                android.widget.Toast.makeText(this@MainActivity,"Registrazione test in corso",android.widget.Toast.LENGTH_SHORT).show()
+                            }
+                        }.show()
+                }
+            }
+        },LinearLayout.LayoutParams(-1,dp(48)))
         val limiterRow=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(8),dp(8),dp(8),dp(4))}
         limiterRow.addView(label("LIMITER",14f,Color.WHITE),LinearLayout.LayoutParams(0,dp(48),1f))
         val led=View(this).apply{background=android.graphics.drawable.GradientDrawable().apply{shape=android.graphics.drawable.GradientDrawable.OVAL;setColor(if(limiterOn)Color.rgb(40,220,90) else Color.rgb(75,75,75))}}
