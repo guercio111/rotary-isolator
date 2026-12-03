@@ -1,0 +1,23 @@
+name: 1536 knob endpoint audio measurement
+on:
+  push:
+    branches:
+      - diagnostic/1539-knob-endpoint-sweep
+  workflow_dispatch:
+jobs:
+  sweep:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Measure original 1536 knob sweeps and repeat energy
+        run: |
+          kotlinc RotaryIsolator/app/src/main/java/com/example/rotaryisolator/SchroederReverb.kt tests/KnobEndpointSweep.kt -include-runtime -d /tmp/knob-sweep.jar
+          java -Xmx1g -jar /tmp/knob-sweep.jar | tee /tmp/knob-sweep.csv
+      - uses: actions/upload-artifact@v4
+        with:
+          name: 1536-knob-measurements
+          path: /tmp/knob-sweep.csv
