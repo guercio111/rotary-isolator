@@ -69,3 +69,5 @@ fun main(){
 }
 
 // Diagnostic only. No timing or production audio modifications.
+
+// Compare both MID+HIGH and HIGH alone before producing the trial APK.
