@@ -227,6 +227,11 @@ jobs:
           kotlinc RotaryIsolator/app/src/main/java/com/example/rotaryisolator/SchroederReverb.kt RotaryIsolator/app/src/main/java/com/example/rotaryisolator/StereoFxProcessor.kt tests/DelayReturnPolarityTest.kt -include-runtime -d /tmp/return-polarity.jar
           java -jar /tmp/return-polarity.jar
 
+      - name: Verify fixed return decorrelation
+        run: |
+          kotlinc RotaryIsolator/app/src/main/java/com/example/rotaryisolator/SchroederReverb.kt RotaryIsolator/app/src/main/java/com/example/rotaryisolator/StereoFxProcessor.kt tests/FixedReturnDecorrelationTest.kt -include-runtime -d /tmp/return-decorrelation.jar
+          java -jar /tmp/return-decorrelation.jar
+
       - name: Build APK
         run: |
           cd extracted/RotaryIsolator

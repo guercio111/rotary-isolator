@@ -291,6 +291,8 @@ internal class SchroederReverb(private val sampleRate: Int, private val legacySp
     @Volatile private var smoothedFxPhaseOffsetSamples = 0f
     private var smoothedDelayMix = 0f
     private var diagnosticReturnPolarity = 1f
+    private val diagnosticAllpass = FixedReturnAllpass(sampleRate)
+    private var diagnosticAllpassMix = 0f
 
     /** Actual smoothed FX send delay, in milliseconds, as applied by the audio thread. */
     fun getFxPhaseDelayMs(): Float = smoothedFxPhaseOffsetSamples * 1000f / sampleRate
@@ -526,7 +528,8 @@ internal class SchroederReverb(private val sampleRate: Int, private val legacySp
         delaySyncOffsetMs: Float = 0f,
         fxPhaseOffsetMs: Float = 0f,
         reverbBeatPercent: Int = 50,
-        invertDelayReturn: Boolean = false
+        invertDelayReturn: Boolean = false,
+        decorrelateDelayReturn: Boolean = false
     ) {
         if (delayResetRequested) {
             delayResetRequested = false
@@ -1077,8 +1080,23 @@ internal class SchroederReverb(private val sampleRate: Int, private val legacySp
             // Recover 1 dB of wet-return level lost in the earlier cleanup.
             // Outside the loop: feedback decay, delay time and clock are unchanged.
             // The existing 0.85 peak limiter still owns the output ceiling.
-            val delayReturn = cleanDelayTone * smoothedDelayMix * 1.28f *
+            val originalDelayReturn = cleanDelayTone * smoothedDelayMix * 1.28f *
                 smoothedDelayOutputGain * delayResetGain * 1.1220185f
+            // Fixed unity-magnitude all-pass outside the feedback loop.
+            // Warm continuously; no block buffering or changes to beat taps.
+            val allpassReturn = diagnosticAllpass.tick(originalDelayReturn)
+            val blendTarget = if (decorrelateDelayReturn) 1f else 0f
+            val blendStep = 50f / sampleRate
+            diagnosticAllpassMix = if (diagnosticAllpassMix < blendTarget)
+                minOf(blendTarget, diagnosticAllpassMix + blendStep)
+            else if (diagnosticAllpassMix > blendTarget)
+                maxOf(blendTarget, diagnosticAllpassMix - blendStep)
+            else diagnosticAllpassMix
+            val delayReturn = when (diagnosticAllpassMix) {
+                0f -> originalDelayReturn
+                1f -> allpassReturn
+                else -> originalDelayReturn + (allpassReturn - originalDelayReturn) * diagnosticAllpassMix
+            }
 
             // Restore Build 907's proven independent return limiters.
             // Each limiter responds only to its own effect; Delay peaks cannot duck Reverb.
@@ -1117,7 +1135,7 @@ internal class SchroederReverb(private val sampleRate: Int, private val legacySp
             // Diagnostic A/B only, outside the regeneration and limiter detection.
             // Both stereo channels have the same polarity; no additional delay tap.
             // 20 ms linear transition avoids a discontinuity at the switch.
-            val polarityTarget = if (invertDelayReturn) -1f else 1f
+            val polarityTarget = if (invertDelayReturn || decorrelateDelayReturn) -1f else 1f
             val polarityStep = 100f / sampleRate
             diagnosticReturnPolarity = if (diagnosticReturnPolarity < polarityTarget)
                 minOf(polarityTarget, diagnosticReturnPolarity + polarityStep)
@@ -1129,5 +1147,21 @@ internal class SchroederReverb(private val sampleRate: Int, private val legacySp
                 .coerceIn(-0.90f, 0.90f)
             output[i] = (safe * 32767f).toInt().coerceIn(-32768, 32767).toShort()
         }
+    }
+}
+
+/** Fixed phase-only return filter H(z)=(0.5+z^-D)/(1+0.5*z^-D).
+ * D=16 samples at 48 kHz, scaled to other sample rates.
+ * No modulation, direct feedthrough, no buffering of the audio stream.
+ */
+internal class FixedReturnAllpass(rate: Int) {
+    private val memory = FloatArray(maxOf(1, (rate / 3000f + 0.5f).toInt()))
+    private var index = 0
+    fun tick(x: Float): Float {
+        val y = 0.5f * x + memory[index]
+        memory[index] = x - 0.5f * y
+        index++
+        if (index == memory.size) index = 0
+        return y
     }
 }

@@ -249,7 +249,7 @@ class MainActivity : Activity() {
     private var captureRecord: android.media.AudioRecord? = null
     private var captureTrack: android.media.AudioTrack? = null
     private var parallelReverbProcessor: StereoFxProcessor? = null
-    @Volatile private var diagnosticInvertDelayReturn = false
+    @Volatile private var diagnosticReturnMode = 0
     private var captureThread: Thread? = null
     @Volatile private var captureRunning = false
     // Prevent a new AudioRecord/AudioTrack pair from starting until the previous
@@ -2902,6 +2902,7 @@ class MainActivity : Activity() {
                             val blockBpm = delayBpm
                             val blockManual = delayManualMode
                             val blockMode = delayMode
+                            val blockReturnMode = diagnosticReturnMode
                             val blockManualMs = manualDelayTimeMs(blockMode)
                             val blockPeriod = if (blockManual) blockManualMs else fxPeriodMsForDivision(blockDivision, blockBpm)
                             processor.process(
@@ -2913,7 +2914,7 @@ class MainActivity : Activity() {
                                 reverbLowEnabled, reverbMidEnabled, reverbHighEnabled,
                                 reverbFeedbackPercent, 50, reverbColorPercent,
                                 delaySyncOffsetMs, currentFxPhaseOffsetMs(blockDivision, blockPeriod, blockManual), reverbBeatPercent,
-                                diagnosticInvertDelayReturn
+                                blockReturnMode != 0, blockReturnMode == 2
                             )
                             fxAppliedPhaseDelayMs = processor.getFxPhaseDelayMs()
                             var written = 0
@@ -3373,17 +3374,20 @@ class MainActivity : Activity() {
         }
         defaultsRow.addView(defaultsSwitch)
         panel.addView(defaultsRow)
-        panel.addView(Switch(this).apply {
-            text = "TEST A/B • POLARITÀ DELAY INVERTITA"
-            isChecked = diagnosticInvertDelayReturn
-            setOnCheckedChangeListener { _, checked ->
-                diagnosticInvertDelayReturn = checked
-                android.widget.Toast.makeText(this@MainActivity,
-                    if (checked) "B: polarità ritorno Delay invertita" else "A: ritorno 1525 originale",
-                    android.widget.Toast.LENGTH_SHORT).show()
+        val returnModes = arrayOf("A • Originale 1525", "B • Polarità invertita 1528", "C • Decorrelazione statica")
+        panel.addView(Button(this).apply {
+            text = "TEST DELAY: " + returnModes[diagnosticReturnMode]
+            setOnClickListener {
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle("TEST DELAY A/B/C")
+                    .setSingleChoiceItems(returnModes, diagnosticReturnMode) { dialog, which ->
+                        diagnosticReturnMode = which
+                        text = "TEST DELAY: " + returnModes[which]
+                        dialog.dismiss()
+                    }.setNegativeButton("ANNULLA",null).show()
             }
         },LinearLayout.LayoutParams(-1,dp(54)))
-        panel.addView(label("Solo test del ritorno Delay: nessuna modifica a BPM, TIME, feedback o TONE. OFF = 1525.",12f,Color.LTGRAY))
+        panel.addView(label("A = 1525; B = 1528; C = polarità invertita + all-pass statico. Solo ritorno Delay; nessuna modifica al clock.",12f,Color.LTGRAY))
         val limiterRow=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(8),dp(8),dp(8),dp(4))}
         limiterRow.addView(label("LIMITER",14f,Color.WHITE),LinearLayout.LayoutParams(0,dp(48),1f))
         val led=View(this).apply{background=android.graphics.drawable.GradientDrawable().apply{shape=android.graphics.drawable.GradientDrawable.OVAL;setColor(if(limiterOn)Color.rgb(40,220,90) else Color.rgb(75,75,75))}}
