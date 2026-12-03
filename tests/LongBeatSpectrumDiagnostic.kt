@@ -75,3 +75,5 @@ fun main(){
     println("PASS: long-beat spectral diagnostic and settled live-switch impulse timing")
 }
 private fun Double.format()=java.lang.String.format(java.util.Locale.US,"%.5f",this)
+
+// Run long-beat spectrum and timing diagnosis against untouched 1536.
