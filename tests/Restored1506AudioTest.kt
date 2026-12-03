@@ -82,3 +82,5 @@ fun main(){
     }
     println("PASS: restored 1506 controls, all ten division timings and aligned-sum diagnostic")
 }
+
+// Production trial: current synchronization and recovered 1506 audio.
