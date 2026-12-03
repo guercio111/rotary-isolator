@@ -1,0 +1,20 @@
+name: Diagnose true stereo return
+on:
+  push:
+    branches:
+      - diagnostic/1524-true-stereo
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Compare original mono and two independent stereo processors
+        run: |
+          kotlinc RotaryIsolator/app/src/main/java/com/example/rotaryisolator/SchroederReverb.kt tests/TrueStereoTest.kt -include-runtime -d /tmp/true-stereo.jar
+          java -Xmx1g -jar /tmp/true-stereo.jar
