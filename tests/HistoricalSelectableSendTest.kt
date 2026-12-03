@@ -70,3 +70,5 @@ fun main(){
     check(differences>100){"Historical voicing was not exercised"}
     println("PASS: default PCM identity; historical sends preserve impulse timing; all ten divisions; historical 1174 voicing preserves applied phase and output ceiling")
 }
+
+// CI trial: historical voicing with unchanged phase path.
