@@ -237,6 +237,11 @@ jobs:
           kotlinc RotaryIsolator/app/src/main/java/com/example/rotaryisolator/SchroederReverb.kt tests/ComplementaryFxSendTest.kt -include-runtime -d /tmp/complementary-fx.jar
           java -Xmx1g -jar /tmp/complementary-fx.jar
 
+      - name: Test selective predicted mix headroom
+        run: |
+          kotlinc RotaryIsolator/app/src/main/java/com/example/rotaryisolator/PredictedSumGuard.kt tests/PredictedSumGuardTest.kt -include-runtime -d /tmp/predicted-sum.jar
+          java -jar /tmp/predicted-sum.jar
+
       - name: Build APK
         run: |
           cd extracted/RotaryIsolator

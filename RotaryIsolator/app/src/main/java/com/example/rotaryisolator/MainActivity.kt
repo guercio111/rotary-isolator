@@ -251,6 +251,7 @@ class MainActivity : Activity() {
     private var captureTrack: android.media.AudioTrack? = null
     // Diagnostic A/B only: change the wet stream before the Android output
     // mixer, not the feedback loop, controls, global master or clock.
+    @Volatile private var diagnosticSumGuard = false
     private var diagnosticWetGain = 1f
     private fun setDiagnosticWetGain(gain: Float) {
         diagnosticWetGain = gain
@@ -2909,6 +2910,7 @@ class MainActivity : Activity() {
                 val stereoBuffer = ShortArray(buffer.size * 2)
                 val wetBuffer = ShortArray(stereoBuffer.size)
                 val processor = parallelReverbProcessor ?: return@Thread
+                val sumGuard = PredictedSumGuard(sampleRate)
                 var lastUi = 0L
                 var lastReadCompleted = 0L
                 var inputFramesRead = 0L
@@ -2968,6 +2970,7 @@ class MainActivity : Activity() {
                                 delaySyncOffsetMs, currentFxPhaseOffsetMs(blockDivision, blockPeriod, blockManual), reverbBeatPercent
                             )
                             fxAppliedPhaseDelayMs = processor.getFxPhaseDelayMs()
+                            sumGuard.process(stereoBuffer, wetBuffer, count, blockBpm, fxOutputLatencyMs, diagnosticSumGuard && delayOn && !reverbOn)
                             var written = 0
                             while (written < shortCount && captureRunning) {
                                 val writeStarted = android.os.SystemClock.elapsedRealtime()
@@ -3420,6 +3423,16 @@ class MainActivity : Activity() {
             }
         }
         panel.addView(headroomButton, LinearLayout.LayoutParams(-1, dp(44)))
+        val sumGuardSwitch = Switch(this).apply {
+            text = "TEST COMPENSAZIONE PICCHI FX"
+            textSize = 13f
+            isChecked = diagnosticSumGuard
+            setOnCheckedChangeListener { _, checked ->
+                diagnosticSumGuard = checked
+                if (checked) setDiagnosticWetGain(1f)
+            }
+        }
+        panel.addView(sumGuardSwitch, LinearLayout.LayoutParams(-1, dp(44)))
         val names=listOf("Controlli EQ","Controlli Isolator","Controlli Filtri","Controlli Gain","Personalizza colori")
         names.forEachIndexed{index,name->
             val b=Button(this).apply{text=name;textSize=13f;setOnClickListener{
