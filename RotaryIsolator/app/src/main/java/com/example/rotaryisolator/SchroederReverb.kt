@@ -16,7 +16,7 @@ import kotlin.math.pow
  * replaces the audible parallel-comb character of the previous experiment.
  * Input and output all-pass diffusion soften the onset and merge the late tail.
  */
-internal class SchroederReverb(private val sampleRate: Int, private val legacySpectralCleanup: Boolean = false, private val sendToneV10: Boolean = false, private val historicalSelectableSend: Boolean = false, private val historicalVoicing1174: Boolean = false) {
+internal class SchroederReverb(private val sampleRate: Int, private val legacySpectralCleanup: Boolean = false, private val sendToneV10: Boolean = false, private val historicalSelectableSend: Boolean = false, private val historicalVoicing1174: Boolean = false, private val historicalBufferHeadroom: Boolean = false) {
     // Experimental SEND tone: two stable, topology-preserving Butterworth
     // sections. The wet return alone is filtered; the delay loop never sees TONE.
     internal class SendTone(private val rate: Int) {
@@ -270,6 +270,9 @@ internal class SchroederReverb(private val sampleRate: Int, private val legacySp
     // Additional non-resonant attenuation inside regeneration only.
     private val feedbackPresenceCut = PresenceCut(sampleRate, -5.0, 1.15)
     private var delayWriteIndex = 0
+    // Diagnostic count: only increments when the historical feedback write clips.
+    internal var historicalBufferClipCount = 0L
+        private set
 
     private fun beginFeedbackEpoch() {
         previousFeedbackEpoch = feedbackEpoch
@@ -979,9 +982,13 @@ internal class SchroederReverb(private val sampleRate: Int, private val legacySp
             // history; while OFF the read clock may advance but the buffer is
             // never rewritten or regenerated.
             if (delayEnabled && historicalVoicing1174) {
-                // Exact historical 1174 write equation, not split direct/Dub/epoch buffers.
-                delayBuffer[safeWriteIndex] =
-                    (x * 0.68f + delayFeedbackToneState * smoothedDelayFeedback).coerceIn(-0.88f, 0.88f)
+                // Preserve the single-buffer 1174 equation and gain exactly.
+                // Float storage has ample headroom; avoid clipping on every repeat.
+                // The independent return limiter remains the final safety boundary.
+                val mixed = x * 0.68f + delayFeedbackToneState * smoothedDelayFeedback
+                val ceiling = if (historicalBufferHeadroom) 4f else 0.88f
+                if (abs(mixed) > ceiling) historicalBufferClipCount++
+                delayBuffer[safeWriteIndex] = mixed.coerceIn(-ceiling, ceiling)
             } else if (delayEnabled) {
                 // Run the existing DUB send high-pass continuously, even
                 // in SHORT/LONG. No new filtering on their original send.

@@ -51,7 +51,7 @@ fun main(){
     }
     // Exercise the historical voicing separately; no clock or phase-path modification.
     val modern=StereoFxProcessor(RATE,historicalSelectableSend=true)
-    val historical=StereoFxProcessor(RATE,historicalSelectableSend=true,historicalVoicing1174=true)
+    val historical=StereoFxProcessor(RATE,historicalSelectableSend=true,historicalVoicing1174=true,historicalBufferHeadroom=true)
     var differences=0
     for(k in 0 until 1050){
         for(i in 0 until B){
@@ -71,7 +71,7 @@ fun main(){
     // Real historical single-buffer output: check first and regenerated repeat
     // positions, using settled controls and an isolated quiet impulse.
     for(div in 0..9) for(mode in 0..2) {
-        val p=SchroederReverb(RATE,sendToneV10=true,historicalSelectableSend=true,historicalVoicing1174=true)
+        val p=SchroederReverb(RATE,sendToneV10=true,historicalSelectableSend=true,historicalVoicing1174=true,historicalBufferHeadroom=true)
         val input=ShortArray(B);val output=ShortArray(B)
         fun tick(){p.process(input,output,B,0,50,420,14000,false,false,300,
             delayMixPercent=70,delayBpm=120f,delayEnabled=true,delayDivision=div,
@@ -101,7 +101,28 @@ fun main(){
         else check(peaks[1]==0){"Historical short should have one repeat"}
         println("Historical single buffer "+div+"/"+mode+" peaks "+positions.joinToString()+" amplitudes "+peaks.joinToString())
     }
-    println("PASS: historical single-buffer path; first and regenerated repeat timing in all ten divisions; unchanged phase and output ceiling")
+    // A/B: same 1536 history, gain, filters and limiter, different internal ceiling only.
+    val oldBuffer=SchroederReverb(RATE,sendToneV10=true,historicalSelectableSend=true,historicalVoicing1174=true)
+    val headroom=SchroederReverb(RATE,sendToneV10=true,historicalSelectableSend=true,historicalVoicing1174=true,historicalBufferHeadroom=true)
+    val inp=ShortArray(B);val oldOut=ShortArray(B);val newOut=ShortArray(B)
+    fun drive(p:SchroederReverb,out:ShortArray){p.process(inp,out,B,0,50,420,14000,false,false,300,
+        delayMixPercent=70,delayBpm=120f,delayEnabled=true,delayDivision=5,delayMode=1,
+        delayFeedbackPercent=90,delayTonePercent=50,fxLowEnabled=false,fxMidEnabled=true,fxHighEnabled=true,fxPhaseOffsetMs=-12f)}
+    var loudDifferences=0
+    for(k in 0 until 700){
+        val amp=if(k<300) 1000 else 31000
+        for(i in 0 until B)inp[i]=(amp*sin(2*PI*4000*(k*B+i)/RATE)).roundToInt().toShort()
+        drive(oldBuffer,oldOut);drive(headroom,newOut)
+        check(oldBuffer.getFxPhaseDelayMs()==headroom.getFxPhaseDelayMs())
+        if(k<300)check(oldOut.contentEquals(newOut)){"Below clipping, PCM must be identical"}
+        else if(!oldOut.contentEquals(newOut))loudDifferences++
+        for(v in newOut)check(abs(v.toInt())<=29491)
+    }
+    check(oldBuffer.historicalBufferClipCount>0){"Stress signal did not exercise historical clipping"}
+    check(headroom.historicalBufferClipCount==0L){"Extended buffer clipped"}
+    check(loudDifferences>0){"Stress return unchanged despite clipping"}
+    println("Headroom A/B: old clips="+oldBuffer.historicalBufferClipCount+" new clips="+headroom.historicalBufferClipCount+" changed loud blocks="+loudDifferences)
+    println("PASS: historical single-buffer path; first and regenerated repeat timing in all ten divisions; unchanged phase and output ceiling; low-level PCM identical")
 }
 
 // CI trial: historical voicing with unchanged phase path.
