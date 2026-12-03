@@ -222,6 +222,11 @@ jobs:
           kotlinc RotaryIsolator/app/src/main/java/com/example/rotaryisolator/SchroederReverb.kt RotaryIsolator/app/src/main/java/com/example/rotaryisolator/StereoFxProcessor.kt tests/StereoFxProcessorTest.kt -include-runtime -d /tmp/stereo-processor.jar
           java -Xmx1g -jar /tmp/stereo-processor.jar
 
+      - name: Verify historical selectable send only
+        run: |
+          kotlinc RotaryIsolator/app/src/main/java/com/example/rotaryisolator/SchroederReverb.kt RotaryIsolator/app/src/main/java/com/example/rotaryisolator/StereoFxProcessor.kt tests/HistoricalSelectableSendTest.kt -include-runtime -d /tmp/historical-selectable-send.jar
+          java -Xmx1g -jar /tmp/historical-selectable-send.jar
+
       - name: Build APK
         run: |
           cd extracted/RotaryIsolator

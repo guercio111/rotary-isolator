@@ -2,9 +2,9 @@ package com.example.rotaryisolator
 import java.util.concurrent.atomic.AtomicBoolean
 
 // Shared control snapshot, independent 1524 channels, synchronized reset.
-internal class StereoFxProcessor(sampleRate: Int, private val blockFrames: Int = 1024) {
-    private val left = SchroederReverb(sampleRate, sendToneV10 = true)
-    private val right = SchroederReverb(sampleRate, sendToneV10 = true)
+internal class StereoFxProcessor(sampleRate: Int, private val blockFrames: Int = 1024, historicalSelectableSend: Boolean = false) {
+    private val left = SchroederReverb(sampleRate, sendToneV10 = true, historicalSelectableSend = historicalSelectableSend)
+    private val right = SchroederReverb(sampleRate, sendToneV10 = true, historicalSelectableSend = historicalSelectableSend)
     private val reset = AtomicBoolean(false)
     private val l = ShortArray(blockFrames)
     private val r = ShortArray(blockFrames)

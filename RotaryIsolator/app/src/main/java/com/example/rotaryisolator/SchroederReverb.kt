@@ -16,7 +16,7 @@ import kotlin.math.pow
  * replaces the audible parallel-comb character of the previous experiment.
  * Input and output all-pass diffusion soften the onset and merge the late tail.
  */
-internal class SchroederReverb(private val sampleRate: Int, private val legacySpectralCleanup: Boolean = false, private val sendToneV10: Boolean = false) {
+internal class SchroederReverb(private val sampleRate: Int, private val legacySpectralCleanup: Boolean = false, private val sendToneV10: Boolean = false, private val historicalSelectableSend: Boolean = false) {
     // Experimental SEND tone: two stable, topology-preserving Butterworth
     // sections. The wet return alone is filtered; the delay loop never sees TONE.
     internal class SendTone(private val rate: Int) {
@@ -802,7 +802,7 @@ internal class SchroederReverb(private val sampleRate: Int, private val legacySp
 
             // The new SEND path bypasses all three legacy frequency selectors.
             // Keep historical routing only for explicit comparison tests.
-            val x = if (sendToneV10) {
+            val x = if (sendToneV10 && !historicalSelectableSend) {
                 source
             } else {
                 val lowBand = fxLowMidSplit.processLow(source)
