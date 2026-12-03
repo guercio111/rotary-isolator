@@ -1,0 +1,20 @@
+name: Diagnose decorrelation limits
+on:
+  push:
+    branches:
+      - diagnostic/1524-decorrelation-response
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Compare original response and fixed phase diffusion
+        run: |
+          kotlinc RotaryIsolator/app/src/main/java/com/example/rotaryisolator/SchroederReverb.kt tests/DecorrelationResponseTest.kt -include-runtime -d /tmp/decorrelation-response.jar
+          java -Xmx1g -jar /tmp/decorrelation-response.jar
