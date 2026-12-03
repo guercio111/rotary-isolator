@@ -143,3 +143,5 @@ fun main(){
 // CI trial: historical voicing with unchanged phase path.
 
 // CI trial: historical single-buffer repeat-position regression.
+
+// CI trial: bounded return tone, exact 1536 neutral PCM.
