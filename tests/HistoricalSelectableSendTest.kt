@@ -49,5 +49,25 @@ fun main(){
         check(results[1]==results[0] && abs(results[2]-results[0])<=2){"Historical send impulse peak moved: "+div+" "+results.joinToString()}
         println("Division "+div+" peaks "+results.joinToString())
     }
-    println("PASS: default PCM identity; historical sends preserve impulse timing; all ten divisions")
+    // The production trial must leave first repeats and phase untouched.
+    for(mode in 0..2) {
+        val original=StereoFxProcessor(RATE,historicalSelectableSend=true)
+        val clean=StereoFxProcessor(RATE,historicalSelectableSend=true,cleanFeedbackLoop=true)
+        var changed=0
+        for(k in 0 until 210) {
+            for(i in 0 until B) {
+                val n=k*B+i
+                dry[2*i]=(2500*sin(2*PI*131*n/RATE)+1700*sin(2*PI*3700*n/RATE)).roundToInt().toShort()
+                dry[2*i+1]=(2100*sin(2*PI*377*n/RATE)+1000*sin(2*PI*5100*n/RATE)).roundToInt().toShort()
+            }
+            val fb=if(k<70) 0 else 90
+            run(original,a,6,3,mode,fb,-5f)
+            run(clean,b,6,3,mode,fb,-5f)
+            check(original.getFxPhaseDelayMs()==clean.getFxPhaseDelayMs())
+            if(k<70)check(a.contentEquals(b)){"Zero-feedback first-repeat changed"}
+            else if(!a.contentEquals(b))changed++
+        }
+        check(changed>0){"Clean loop was not exercised"}
+    }
+    println("PASS: default PCM identity; historical sends preserve impulse timing; all ten divisions; clean-loop zero feedback and phase invariance")
 }

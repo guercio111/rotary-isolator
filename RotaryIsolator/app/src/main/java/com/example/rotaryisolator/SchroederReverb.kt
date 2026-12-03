@@ -16,7 +16,7 @@ import kotlin.math.pow
  * replaces the audible parallel-comb character of the previous experiment.
  * Input and output all-pass diffusion soften the onset and merge the late tail.
  */
-internal class SchroederReverb(private val sampleRate: Int, private val legacySpectralCleanup: Boolean = false, private val sendToneV10: Boolean = false, private val historicalSelectableSend: Boolean = false) {
+internal class SchroederReverb(private val sampleRate: Int, private val legacySpectralCleanup: Boolean = false, private val sendToneV10: Boolean = false, private val historicalSelectableSend: Boolean = false, private val cleanFeedbackLoop: Boolean = false) {
     // Experimental SEND tone: two stable, topology-preserving Butterworth
     // sections. The wet return alone is filtered; the delay loop never sees TONE.
     internal class SendTone(private val rate: Int) {
@@ -970,7 +970,11 @@ internal class SchroederReverb(private val sampleRate: Int, private val legacySp
                     (dubSendHighPassY + x - dubSendHighPassX)
                 dubSendHighPassX = x
                 dubSendHighPassY = dubInput
-                val feedbackContribution = if (mode == 2) {
+                val feedbackContribution = if (cleanFeedbackLoop) {
+                    // Diagnostic: exact same unshifted tap and gain, no repeated spectral filtering.
+                    // Keep the existing mode-specific send/return filters outside the loop.
+                    delayedForFeedback * smoothedDelayFeedback
+                } else if (mode == 2) {
                     // One beat-locked tap only. Dub's voice is created by
                     // the colored feedback path, never by parallel delay heads.
                     val dubHighPassed = dubHighPassAlpha *
