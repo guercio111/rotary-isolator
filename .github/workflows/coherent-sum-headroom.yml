@@ -1,0 +1,24 @@
+name: 1548 coherent sum below clipping
+on:
+  push:
+    branches:
+      - diagnostic/1549-coherent-sum-headroom
+  workflow_dispatch:
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Separate spectral interference from clipping
+        run: |
+          set -o pipefail
+          kotlinc RotaryIsolator/app/src/main/java/com/example/rotaryisolator/SchroederReverb.kt tests/CoherentSumHeadroomTest.kt -include-runtime -d /tmp/coherent.jar
+          java -Xmx1g -jar /tmp/coherent.jar | tee /tmp/coherent.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: coherent-sum-measurements
+          path: /tmp/coherent.txt
