@@ -249,6 +249,20 @@ class MainActivity : Activity() {
     private var intentionallyStoppingProjection: android.media.projection.MediaProjection? = null
     private var captureRecord: android.media.AudioRecord? = null
     private var captureTrack: android.media.AudioTrack? = null
+    // Diagnostic A/B only: change the wet stream before the Android output
+    // mixer, not the feedback loop, controls, global master or clock.
+    private var diagnosticWetGain = 1f
+    private fun setDiagnosticWetGain(gain: Float) {
+        diagnosticWetGain = gain
+        val track = captureTrack
+        if (track != null) {
+            val result = track.setVolume(gain)
+            captureDiag("DIAG wet stream gain=$gain result=$result")
+            if (result != android.media.AudioTrack.SUCCESS) {
+                android.widget.Toast.makeText(this, "Test livello FX non applicato: $result", android.widget.Toast.LENGTH_LONG).show()
+            }
+        }
+    }
     private var parallelReverbProcessor: StereoFxProcessor? = null
     private var captureThread: Thread? = null
     @Volatile private var captureRunning = false
@@ -2879,6 +2893,7 @@ class MainActivity : Activity() {
                 throw IllegalStateException("AudioTrack non inizializzato sull'uscita audio")
             }
             captureTrack = track
+            setDiagnosticWetGain(diagnosticWetGain)
             parallelReverbProcessor = StereoFxProcessor(sampleRate, historicalSelectableSend = true, restored1506Audio = true, complementaryFxBands = true)
             clearFxLatencyCalibration()
             fxAppliedPhaseDelayMs = 0f
@@ -3388,6 +3403,23 @@ class MainActivity : Activity() {
 
     private fun showOptions(){
         val panel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(18),dp(8),dp(18),dp(4))}
+        val headroomButton = Button(this).apply {
+            text = "TEST LIVELLO USCITA FX (A/B)"
+            textSize = 13f
+            setOnClickListener {
+                val choices = arrayOf("NORMALE (0 dB)", "SOLO FX −6 dB", "SOLO FX −12 dB")
+                val gains = floatArrayOf(1f, 0.5011872f, 0.2511886f)
+                val selected = gains.indices.minByOrNull { kotlin.math.abs(gains[it] - diagnosticWetGain) } ?: 0
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle("Test temporaneo • prima del mixer Android")
+                    .setSingleChoiceItems(choices, selected) { dialog, index ->
+                        setDiagnosticWetGain(gains[index])
+                        dialog.dismiss()
+                    }
+                    .setNegativeButton("CHIUDI", null).show()
+            }
+        }
+        panel.addView(headroomButton, LinearLayout.LayoutParams(-1, dp(44)))
         val names=listOf("Controlli EQ","Controlli Isolator","Controlli Filtri","Controlli Gain","Personalizza colori")
         names.forEachIndexed{index,name->
             val b=Button(this).apply{text=name;textSize=13f;setOnClickListener{
