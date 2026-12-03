@@ -70,6 +70,8 @@ jobs:
           cp RotaryIsolator/app/src/main/java/com/example/rotaryisolator/FreeLayoutHost.kt extracted/RotaryIsolator/app/src/main/java/com/example/rotaryisolator/FreeLayoutHost.kt
           cp RotaryIsolator/app/src/main/java/com/example/rotaryisolator/SchroederReverb.kt extracted/RotaryIsolator/app/src/main/java/com/example/rotaryisolator/SchroederReverb.kt
           cp RotaryIsolator/app/src/main/java/com/example/rotaryisolator/StereoFxProcessor.kt extracted/RotaryIsolator/app/src/main/java/com/example/rotaryisolator/StereoFxProcessor.kt
+          cp RotaryIsolator/app/src/main/java/com/example/rotaryisolator/PredictedSumGuard.kt extracted/RotaryIsolator/app/src/main/java/com/example/rotaryisolator/PredictedSumGuard.kt
+          cmp RotaryIsolator/app/src/main/java/com/example/rotaryisolator/PredictedSumGuard.kt extracted/RotaryIsolator/app/src/main/java/com/example/rotaryisolator/PredictedSumGuard.kt
           cp RotaryIsolator/app/src/main/java/com/example/rotaryisolator/AudioCaptureForegroundService.kt extracted/RotaryIsolator/app/src/main/java/com/example/rotaryisolator/AudioCaptureForegroundService.kt
           cp RotaryIsolator/app/src/main/java/com/example/rotaryisolator/BeatEngine.java extracted/RotaryIsolator/app/src/main/java/com/example/rotaryisolator/BeatEngine.java
           cp RotaryIsolator/app/src/main/java/com/example/rotaryisolator/FrameLatencyEstimator.java extracted/RotaryIsolator/app/src/main/java/com/example/rotaryisolator/FrameLatencyEstimator.java
