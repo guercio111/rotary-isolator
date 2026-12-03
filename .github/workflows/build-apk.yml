@@ -5,6 +5,8 @@ name: Build Rotary Isolator APK
 
 on:
   push:
+    branches-ignore:
+      - diagnostic/historical-audio-path-1525
   workflow_dispatch:
 
 permissions:
