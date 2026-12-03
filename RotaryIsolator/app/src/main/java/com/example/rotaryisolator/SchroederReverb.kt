@@ -16,7 +16,7 @@ import kotlin.math.pow
  * replaces the audible parallel-comb character of the previous experiment.
  * Input and output all-pass diffusion soften the onset and merge the late tail.
  */
-internal class SchroederReverb(private val sampleRate: Int, private val legacySpectralCleanup: Boolean = false, private val sendToneV10: Boolean = false, private val historicalSelectableSend: Boolean = false, private val historicalVoicing1174: Boolean = false) {
+internal class SchroederReverb(private val sampleRate: Int, private val legacySpectralCleanup: Boolean = false, private val sendToneV10: Boolean = false, private val historicalSelectableSend: Boolean = false, private val historicalVoicing1174: Boolean = false, private val isolateHistoricalMemory: Boolean = false) {
     // Experimental SEND tone: two stable, topology-preserving Butterworth
     // sections. The wet return alone is filtered; the delay loop never sees TONE.
     internal class SendTone(private val rate: Int) {
@@ -379,8 +379,12 @@ internal class SchroederReverb(private val sampleRate: Int, private val legacySp
         // Original 1174 signal storage: one mixed, bounded delay history.
         // Keep the modern read coordinates, phase correction and transition scheduler.
         if (historicalVoicing1174) {
-            val a = delayBuffer[indexA]
-            val b = delayBuffer[indexB]
+            // Preserve the exact historical mixed PCM on its original epoch.
+            // Other epochs read only the original send, never a previous loop.
+            val a = if (!isolateHistoricalMemory || delayRegenerationEpoch[indexA] == epoch)
+                delayBuffer[indexA] else dubDirectBuffer[indexA]
+            val b = if (!isolateHistoricalMemory || delayRegenerationEpoch[indexB] == epoch)
+                delayBuffer[indexB] else dubDirectBuffer[indexB]
             return a + (b - a) * fraction
         }
         val direct = if (mode == 2) dubDirectBuffer else delayBuffer
@@ -980,8 +984,15 @@ internal class SchroederReverb(private val sampleRate: Int, private val legacySp
             // never rewritten or regenerated.
             if (delayEnabled && historicalVoicing1174) {
                 // Exact historical 1174 write equation, not split direct/Dub/epoch buffers.
+                val direct = x * 0.68f
                 delayBuffer[safeWriteIndex] =
-                    (x * 0.68f + delayFeedbackToneState * smoothedDelayFeedback).coerceIn(-0.88f, 0.88f)
+                    (direct + delayFeedbackToneState * smoothedDelayFeedback).coerceIn(-0.88f, 0.88f)
+                if (isolateHistoricalMemory) {
+                    // Reuse existing allocated storage: no extra buffer, copy, or
+                    // clear on a live division/mode switch. Exact mixed value retained.
+                    dubDirectBuffer[safeWriteIndex] = direct
+                    delayRegenerationEpoch[safeWriteIndex] = feedbackEpoch
+                }
             } else if (delayEnabled) {
                 // Run the existing DUB send high-pass continuously, even
                 // in SHORT/LONG. No new filtering on their original send.

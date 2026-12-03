@@ -71,7 +71,7 @@ fun main(){
     // Real historical single-buffer output: check first and regenerated repeat
     // positions, using settled controls and an isolated quiet impulse.
     for(div in 0..9) for(mode in 0..2) {
-        val p=SchroederReverb(RATE,sendToneV10=true,historicalSelectableSend=true,historicalVoicing1174=true)
+        val p=SchroederReverb(RATE,sendToneV10=true,historicalSelectableSend=true,historicalVoicing1174=true,isolateHistoricalMemory=true)
         val input=ShortArray(B);val output=ShortArray(B)
         fun tick(){p.process(input,output,B,0,50,420,14000,false,false,300,
             delayMixPercent=70,delayBpm=120f,delayEnabled=true,delayDivision=div,
@@ -101,7 +101,49 @@ fun main(){
         else check(peaks[1]==0){"Historical short should have one repeat"}
         println("Historical single buffer "+div+"/"+mode+" peaks "+positions.joinToString()+" amplitudes "+peaks.joinToString())
     }
-    println("PASS: historical single-buffer path; first and regenerated repeat timing in all ten divisions; unchanged phase and output ceiling")
+    // Test the production isolation flag, retaining exact 1536 PCM at a
+    // fixed division and checking that old regenerated history cannot enter
+    // the new division. The original source history must remain audible.
+    val oldMemory=SchroederReverb(RATE,sendToneV10=true,historicalSelectableSend=true,historicalVoicing1174=true)
+    val isolated=SchroederReverb(RATE,sendToneV10=true,historicalSelectableSend=true,historicalVoicing1174=true,isolateHistoricalMemory=true)
+    val inp=ShortArray(B);val oldOut=ShortArray(B);val newOut=ShortArray(B)
+    fun drive(p:SchroederReverb,out:ShortArray,div:Int,mode:Int=1){p.process(inp,out,B,0,50,420,14000,false,false,300,
+        delayMixPercent=70,delayBpm=120f,delayEnabled=true,delayDivision=div,
+        delayMode=mode,delayFeedbackPercent=90,delayTonePercent=50,fxLowEnabled=false,fxMidEnabled=true,fxHighEnabled=true,fxPhaseOffsetMs=0f)}
+    for((from,to) in arrayOf(6 to 7,6 to 8,7 to 9,8 to 9)){
+        oldMemory.clear();isolated.clear();inp.fill(0)
+        repeat(100){drive(oldMemory,oldOut,from);drive(isolated,newOut,from)}
+        val oldPeriod=(24000*fractions[from]).toInt()
+        val newPeriod=(24000*fractions[to]).toInt()
+        val before=(oldPeriod+2048+B-1)/B
+        for(k in 0 until before){
+            inp.fill(0);if(k==0)inp[0]=10000
+            drive(oldMemory,oldOut,from);drive(isolated,newOut,from)
+            check(oldOut.contentEquals(newOut)){"Fixed division PCM changed"}
+        }
+        val directAt=newPeriod-before*B
+        val staleAt=directAt+oldPeriod
+        var oldStale=0;var newStale=0;var oldDirect=0;var newDirect=0
+        inp.fill(0)
+        for(k in 0 until (staleAt+2048+B-1)/B){
+            drive(oldMemory,oldOut,to);drive(isolated,newOut,to)
+            check(oldMemory.getFxPhaseDelayMs()==isolated.getFxPhaseDelayMs())
+            for(i in 0 until B){
+                val n=k*B+i
+                if(n in directAt until directAt+1024){
+                    oldDirect=max(oldDirect,abs(oldOut[i].toInt()));newDirect=max(newDirect,abs(newOut[i].toInt()))
+                }
+                if(n in staleAt until staleAt+1024){
+                    oldStale=max(oldStale,abs(oldOut[i].toInt()));newStale=max(newStale,abs(newOut[i].toInt()))
+                }
+            }
+        }
+        check(oldDirect>0&&newDirect==oldDirect){"Original source history lost"}
+        check(oldStale>20&&newStale<=1){"Old feedback survived: "+oldStale+"/"+newStale}
+        println("Memory switch "+from+"->"+to+" direct "+oldDirect+"/"+newDirect+" stale "+oldStale+"/"+newStale)
+    }
+    // Actual production flag in the existing all-division impulse tests.
+    println("PASS: exact historical steady PCM; original source history retained; previous regeneration isolated on live switches")
 }
 
 // CI trial: historical voicing with unchanged phase path.
