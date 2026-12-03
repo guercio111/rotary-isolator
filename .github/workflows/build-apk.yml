@@ -5,6 +5,8 @@ name: Build Rotary Isolator APK
 
 on:
   push:
+    branches-ignore:
+      - diagnostic/1523-historical-timbre-ab
   workflow_dispatch:
 
 permissions:
