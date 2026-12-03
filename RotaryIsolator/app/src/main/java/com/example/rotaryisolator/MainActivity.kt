@@ -3697,3 +3697,5 @@ private class RotaryControl(
 
 // Experimental master compressor prototype.: Android DynamicsProcessing MBC.
 
+
+// Diagnostic build: wet stream headroom A/B only; no DSP changes.
