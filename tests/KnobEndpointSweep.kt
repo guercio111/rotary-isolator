@@ -61,3 +61,5 @@ fun main(){
             for(v in intArrayOf(0,45,90))row(mode,band,div,"feedback_sine",v,70,v,50,freq)
     println("PASS: knob sweep complete; sum is synthetic, not an Android mixer measurement")
 }
+
+// Run endpoint sweep on the unmodified 1536 audio processor.
