@@ -23,7 +23,7 @@ fun main() {
     val fractions=doubleArrayOf(1.0/16,1.0/8,1.0/4,1.0/2,3.0/4,1.0,2.0,4.0,8.0,16.0)
     var cases=0
     for(division in 0..9) {
-        val d=SchroederReverb(RATE)
+        val d=SchroederReverb(RATE, sendToneV10=true)
         var sample=0
         fun audio(n:Int,mode:Int,fb:Int=0) {
             for(k in 0 until n) {
@@ -82,7 +82,7 @@ fun main() {
         check((dub.get(d) as FloatArray).all{it==0f})
     }
     // High-feedback change: old regeneration is not accepted by new mode.
-    val d=SchroederReverb(RATE)
+    val d=SchroederReverb(RATE, sendToneV10=true)
     repeat(40){step(d,i,o,BLOCK,0,1,80)}
     i[0]=20000;step(d,i,o,BLOCK,0,1,80);i.fill(0)
     repeat(8){step(d,i,o,BLOCK,0,1,80)}

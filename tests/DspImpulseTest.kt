@@ -32,7 +32,7 @@ private fun wrap(ms: Double,p: Double): Double {
 }
 
 private fun measure(bpm: Float, division: Int, mode: Int, feedback: Int, phaseMs: Float) {
-    val dsp=SchroederReverb(RATE)
+    val dsp=SchroederReverb(RATE, sendToneV10=true)
     val input=ShortArray(BLOCK)
     val output=ShortArray(BLOCK)
     val period=60000.0/bpm*fractions[division]

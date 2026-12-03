@@ -24,7 +24,7 @@ fun main() {
     var cases=0
     // Actual production DSP, nonzero continuous PCM, all five long divisions.
     for(beat in 5..9) for(bpm in floatArrayOf(90f,127f,170f)) {
-        val dsp=SchroederReverb(RATE)
+        val dsp=SchroederReverb(RATE, sendToneV10=true)
         var sample=0
         fun tone(n:Int) {
             for(i in 0 until n) {

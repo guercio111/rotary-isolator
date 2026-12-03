@@ -6,6 +6,8 @@ import kotlin.math.PI
 import kotlin.math.sqrt
 import kotlin.math.cos
 import kotlin.math.sin
+import kotlin.math.tan
+import kotlin.math.pow
 
 /**
  * Dense, diffuse algorithmic reverb return.
@@ -14,7 +16,67 @@ import kotlin.math.sin
  * replaces the audible parallel-comb character of the previous experiment.
  * Input and output all-pass diffusion soften the onset and merge the late tail.
  */
-internal class SchroederReverb(private val sampleRate: Int, private val legacySpectralCleanup: Boolean = false) {
+internal class SchroederReverb(private val sampleRate: Int, private val legacySpectralCleanup: Boolean = false, private val sendToneV10: Boolean = false) {
+    // Experimental SEND tone: two stable, topology-preserving Butterworth
+    // sections. The wet return alone is filtered; the delay loop never sees TONE.
+    internal class SendTone(private val rate: Int) {
+        private class Section {
+            private var z1 = 0.0
+            private var z2 = 0.0
+            fun tick(x: Double, g: Double, high: Boolean): Double {
+                val k = 1.4142135623730951
+                val a = 1.0 / (1.0 + g * (g + k))
+                val v1 = a * (z1 + g * (x - z2))
+                val v2 = z2 + g * v1
+                z1 = 2.0 * v1 - z1
+                z2 = 2.0 * v2 - z2
+                return if (high) x - k * v1 - v2 else v2
+            }
+            fun clear() { z1 = 0.0; z2 = 0.0 }
+        }
+        private val lp = Section()
+        private val hp = Section()
+        private fun coefficient(hz: Double) = tan(PI * hz.coerceIn(10.0, rate * 0.45) / rate)
+        private val smoothing = 1.0 - exp(-1.0 / (rate * 0.008))
+        private val neutralLp = coefficient(20000.0)
+        private val neutralHp = coefficient(20.0)
+        private var lpG = neutralLp
+        private var hpG = neutralHp
+        private var targetLpG = neutralLp
+        private var targetHpG = neutralHp
+        private var lpMix = 0.0
+        private var hpMix = 0.0
+        private var targetLpMix = 0.0
+        private var targetHpMix = 0.0
+        fun prepare(percent: Int) {
+            val p = percent.coerceIn(0,100)
+            val left = ((50 - p) / 50.0).coerceIn(0.0,1.0)
+            val right = ((p - 50) / 50.0).coerceIn(0.0,1.0)
+            targetLpG = coefficient(20000.0 * (250.0 / 20000.0).pow(left))
+            targetHpG = coefficient(20.0 * (6000.0 / 20.0).pow(right))
+            // Short neutral transition keeps the center genuinely bypassed.
+            val l = (left * 10).coerceIn(0.0,1.0)
+            val h = (right * 10).coerceIn(0.0,1.0)
+            targetLpMix = l*l*(3-2*l)
+            targetHpMix = h*h*(3-2*h)
+        }
+        fun tick(x: Float): Float {
+            lpG += (targetLpG - lpG) * smoothing
+            hpG += (targetHpG - hpG) * smoothing
+            lpMix += (targetLpMix - lpMix) * smoothing
+            hpMix += (targetHpMix - hpMix) * smoothing
+            val l = lp.tick(x.toDouble(), lpG, false)
+            val h = hp.tick(x.toDouble(), hpG, true)
+            if (lpMix < 1e-7 && hpMix < 1e-7) return x
+            return (x + lpMix * (l - x) + hpMix * (h - x)).toFloat()
+        }
+        fun clear() {
+            lp.clear(); hp.clear()
+            lpG = targetLpG; hpG = targetHpG
+            lpMix = targetLpMix; hpMix = targetHpMix
+        }
+    }
+    private val sendTone = SendTone(sampleRate)
     private class AllPass(delay: Int, private val coefficient: Float) {
         private val data = FloatArray(delay.coerceAtLeast(1))
         private var index = 0
@@ -397,6 +459,7 @@ internal class SchroederReverb(private val sampleRate: Int, private val legacySp
         smoothedDelayToneAlpha = 0f
         smoothedDelayFeedbackToneAlpha = 0f
         smoothedDelayOutputGain = 1f
+        sendTone.clear()
         fxLowMidSplit.clear()
         fxMidHighSplit.clear()
         smoothedFxLow = 1f
@@ -510,7 +573,10 @@ internal class SchroederReverb(private val sampleRate: Int, private val legacySp
                     (0.66f + 0.20f * ((feedbackControl - 2f / 3f) * 3f))
             }.coerceIn(0f, 0.86f)
         }
-        val tone = delayTonePercent.coerceIn(0, 100) / 100f
+        // Preserve the original effect-specific voicing at its midpoint,
+        // including every feedback coefficient. TONE now acts on the return only.
+        if (sendToneV10) sendTone.prepare(delayTonePercent)
+        val tone = if (sendToneV10) 0.5f else delayTonePercent.coerceIn(0, 100) / 100f
         // Perceptual TONE travel: gentle at the beginning and end, with the
         // strongest spectral movement through the middle of the knob.
         // Smoothstep keeps the response continuous (including at both limits).
@@ -734,36 +800,32 @@ internal class SchroederReverb(private val sampleRate: Int, private val legacySp
         for (i in 0 until count) {
             val source = input[i] / 32768f
 
-            // V10-style frequency routing: selectable LOW / MID / HIGH sends.
-            // With no band selected the Beat FX receives the complete spectrum.
-            // The crossovers are always advanced, avoiding stale state and clicks
-            // when the user toggles any band during playback.
-            // Keep all crossover filters running so their internal states remain
-            // warm when a band is selected. With no band selected, bypass the
-            // crossover sum entirely: the Beat FX receives the original PCM
-            // sample, not a reconstructed LOW+MID+HIGH signal. This guarantees
-            // true full-band unity routing and avoids crossover phase/level
-            // interaction in the default (all bands off) state.
-            val lowBand = fxLowMidSplit.processLow(source)
-            val upperBand = fxLowMidSplit.processHigh(source)
-            val midBand = fxMidHighSplit.processLow(upperBand)
-            val highBand = fxMidHighSplit.processHigh(upperBand)
-            // At least one band is enforced by the UI and startup preference repair.
-            // When all three are selected, bypass crossover reconstruction for true full-band unity.
-            val allBandsSelected = fxLowEnabled && fxMidEnabled && fxHighEnabled
-            val useMidBand = fxMidEnabled
-            val lowTarget = if (fxLowEnabled) 1f else 0f
-            val midTarget = if (useMidBand) 1f else 0f
-            val highTarget = if (fxHighEnabled) 1f else 0f
-            smoothedFxLow += (lowTarget - smoothedFxLow) * fxBandSmoothing
-            smoothedFxMid += (midTarget - smoothedFxMid) * fxBandSmoothing
-            smoothedFxHigh += (highTarget - smoothedFxHigh) * fxBandSmoothing
-            val x = if (allBandsSelected) {
+            // The new SEND path bypasses all three legacy frequency selectors.
+            // Keep historical routing only for explicit comparison tests.
+            val x = if (sendToneV10) {
                 source
             } else {
-                lowBand * smoothedFxLow +
-                    midBand * smoothedFxMid +
-                    highBand * smoothedFxHigh
+                val lowBand = fxLowMidSplit.processLow(source)
+                val upperBand = fxLowMidSplit.processHigh(source)
+                val midBand = fxMidHighSplit.processLow(upperBand)
+                val highBand = fxMidHighSplit.processHigh(upperBand)
+                // At least one band is enforced by the UI and startup preference repair.
+                // When all three are selected, bypass crossover reconstruction for true full-band unity.
+                val allBandsSelected = fxLowEnabled && fxMidEnabled && fxHighEnabled
+                val useMidBand = fxMidEnabled
+                val lowTarget = if (fxLowEnabled) 1f else 0f
+                val midTarget = if (useMidBand) 1f else 0f
+                val highTarget = if (fxHighEnabled) 1f else 0f
+                smoothedFxLow += (lowTarget - smoothedFxLow) * fxBandSmoothing
+                smoothedFxMid += (midTarget - smoothedFxMid) * fxBandSmoothing
+                smoothedFxHigh += (highTarget - smoothedFxHigh) * fxBandSmoothing
+                if (allBandsSelected) {
+                    source
+                } else {
+                    lowBand * smoothedFxLow +
+                        midBand * smoothedFxMid +
+                        highBand * smoothedFxHigh
+                }
             }
 
             // Reverb selectors use their own crossover state and untouched PCM.
@@ -977,6 +1039,7 @@ internal class SchroederReverb(private val sampleRate: Int, private val legacySp
                     modeSmoothingRemaining = 0
                     delayWriteIndex = 0
                     delayToneState = 0f
+                    sendTone.clear()
                     delayPresenceCut.clear()
                     delayFeedbackToneState = 0f
                     dubHighPassX = 0f
@@ -1007,7 +1070,8 @@ internal class SchroederReverb(private val sampleRate: Int, private val legacySp
             // nominal return calibration. Dub's filtered regeneration supplies
             // its character without summed offset taps or output gain boosts.
             val legacyDelayTone = delayPresenceCut.process(delayToneState)
-            val cleanDelayTone = if (legacySpectralCleanup) legacyDelayTone else delayToneState
+            val baseDelayTone = if (legacySpectralCleanup) legacyDelayTone else delayToneState
+            val cleanDelayTone = if (sendToneV10) sendTone.tick(baseDelayTone) else baseDelayTone
             // Recover 1 dB of wet-return level lost in the earlier cleanup.
             // Outside the loop: feedback decay, delay time and clock are unchanged.
             // The existing 0.85 peak limiter still owns the output ceiling.

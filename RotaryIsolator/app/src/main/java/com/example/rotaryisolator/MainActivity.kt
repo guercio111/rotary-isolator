@@ -129,9 +129,6 @@ class MainActivity : Activity() {
     @Volatile private var delayMix = 0
     @Volatile private var delayFeedbackPercent = 0
     @Volatile private var delayTonePercent = 50
-    @Volatile private var fxLowEnabled = false
-    @Volatile private var fxMidEnabled = false
-    @Volatile private var fxHighEnabled = false
     @Volatile private var reverbLowEnabled = true
     @Volatile private var reverbMidEnabled = true
     @Volatile private var reverbHighEnabled = true
@@ -392,22 +389,7 @@ class MainActivity : Activity() {
                 .apply()
             0
         }
-        delayTonePercent = prefs.getInt("beat_fx_delay_tone", 50).coerceIn(0,100)
-        // Keep the previous independent band preferences. On the first launch
-        // after this update, establish FX LOW as OFF by default; later manual
-        // user choices remain persistent.
-        val fxLowDefaultApplied = prefs.getBoolean("beat_fx_low_default_applied", false)
-        fxLowEnabled = if (fxLowDefaultApplied) {
-            prefs.getBoolean("beat_fx_low_enabled", false)
-        } else {
-            prefs.edit()
-                .putBoolean("beat_fx_low_enabled", false)
-                .putBoolean("beat_fx_low_default_applied", true)
-                .apply()
-            false
-        }
-        fxMidEnabled = prefs.getBoolean("beat_fx_mid_enabled", false)
-        fxHighEnabled = prefs.getBoolean("beat_fx_high_enabled", false)
+        delayTonePercent = prefs.getInt("beat_fx_send_tone_v10", 50).coerceIn(0,100)
         // Reverb selectors are independent from Beat FX LOW/MID/HIGH.
         // All ON preserves the existing full-band Reverb sound by default.
         reverbLowEnabled = prefs.getBoolean("reverb_low_enabled", true)
@@ -421,17 +403,6 @@ class MainActivity : Activity() {
                 .putBoolean("reverb_low_enabled", true)
                 .putBoolean("reverb_mid_enabled", true)
                 .putBoolean("reverb_high_enabled", true)
-                .apply()
-        }
-        // If an older session saved every band OFF, restore a neutral
-        // mid/high pass while keeping the requested FX LOW default OFF.
-        if (!fxLowEnabled && !fxMidEnabled && !fxHighEnabled) {
-            fxMidEnabled = true
-            fxHighEnabled = true
-            prefs.edit()
-                .putBoolean("beat_fx_low_enabled", false)
-                .putBoolean("beat_fx_mid_enabled", true)
-                .putBoolean("beat_fx_high_enabled", true)
                 .apply()
         }
         delayOn = prefs.getBoolean("dub_delay_on", false)
@@ -841,7 +812,7 @@ class MainActivity : Activity() {
             .putInt("color_eq",colorEq).putInt("color_iso",colorIso).putInt("color_filters",colorFilters).putInt("color_master",colorMaster).putInt("color_reverb",colorReverb).putInt("color_delay",colorDelay).putInt("color_buttons",colorButtons).putInt("color_background",colorBackground).putInt("color_titles",colorTitles).putInt("color_options",colorOptions)
             .putBoolean("eq_on",eqOn).putBoolean("iso_on",isoOn).putBoolean("filters_on",filtersOn).putFloat("gain",gain).putFloat("ui_scale",uiScale)
             .putBoolean("default_settings_on_start",defaultSettingsOnStart)
-            .putBoolean("reverb_on",reverbOn).putInt("reverb_fade_ms",reverbFadeMs).putInt("reverb_mix",reverbMix).putInt("reverb_size_t2",reverbSize).putInt("reverb_beat_percent",reverbBeatPercent).putInt("reverb_feedback",reverbFeedbackPercent).putInt("reverb_color",reverbColorPercent).putInt("reverb_hp_hz",reverbHpHz).putInt("reverb_lp_hz",reverbLpHz).putInt("reverb_delay_mix",delayMix).putInt("beat_fx_delay_feedback",delayFeedbackPercent).putInt("beat_fx_delay_tone",delayTonePercent).putBoolean("beat_fx_low_enabled",fxLowEnabled).putBoolean("beat_fx_mid_enabled",fxMidEnabled).putBoolean("beat_fx_high_enabled",fxHighEnabled).putBoolean("reverb_low_enabled",reverbLowEnabled).putBoolean("reverb_mid_enabled",reverbMidEnabled).putBoolean("reverb_high_enabled",reverbHighEnabled).putFloat("reverb_delay_bpm",delayBpm).putFloat("reverb_delay_tap_bpm",delayTapBpm).putFloat("reverb_delay_bpm_correction",delayBpmCorrection).putBoolean("auto_bpm_enabled",autoBpmEnabled).putBoolean("dub_delay_on",delayOn).putInt("dub_delay_fade_ms",delayFadeMs).putInt("dub_delay_division",delayDivision).putInt("dub_delay_mode",delayMode).putInt("beat_fx_selected",selectedBeatFx).putBoolean("dub_delay_manual_mode",delayManualMode).putFloat("dub_delay_manual_time_percent",delayManualTimePercent)
+            .putBoolean("reverb_on",reverbOn).putInt("reverb_fade_ms",reverbFadeMs).putInt("reverb_mix",reverbMix).putInt("reverb_size_t2",reverbSize).putInt("reverb_beat_percent",reverbBeatPercent).putInt("reverb_feedback",reverbFeedbackPercent).putInt("reverb_color",reverbColorPercent).putInt("reverb_hp_hz",reverbHpHz).putInt("reverb_lp_hz",reverbLpHz).putInt("reverb_delay_mix",delayMix).putInt("beat_fx_delay_feedback",delayFeedbackPercent).putInt("beat_fx_send_tone_v10",delayTonePercent).putBoolean("reverb_low_enabled",reverbLowEnabled).putBoolean("reverb_mid_enabled",reverbMidEnabled).putBoolean("reverb_high_enabled",reverbHighEnabled).putFloat("reverb_delay_bpm",delayBpm).putFloat("reverb_delay_tap_bpm",delayTapBpm).putFloat("reverb_delay_bpm_correction",delayBpmCorrection).putBoolean("auto_bpm_enabled",autoBpmEnabled).putBoolean("dub_delay_on",delayOn).putInt("dub_delay_fade_ms",delayFadeMs).putInt("dub_delay_division",delayDivision).putInt("dub_delay_mode",delayMode).putInt("beat_fx_selected",selectedBeatFx).putBoolean("dub_delay_manual_mode",delayManualMode).putFloat("dub_delay_manual_time_percent",delayManualTimePercent)
             .apply {
                 for(i in 0..2){putFloat("eq_$i",eq[i]);putFloat("iso_$i",iso[i])}
                 putFloat("eq_3",eq[3]).putBoolean("eq_double_mid",eqDoubleMid)
@@ -2393,50 +2364,10 @@ class MainActivity : Activity() {
         )
         delayControls.addView(divisions, LinearLayout.LayoutParams(-1, 0, 1.15f).apply { topMargin = dp(3); bottomMargin = dp(3) })
 
-        // Three independent V10-style Beat FX frequency selectors.
-        // At least one band must remain selected; all three ON is full spectrum.
-        val frequencyRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-        }
-        fun addFrequencyButton(caption: String, isSelected: () -> Boolean, toggle: () -> Unit) {
-            val button = TextView(this).apply {
-                text = caption
-                textSize = 9f
-                setTypeface(typeface, Typeface.BOLD)
-                gravity = Gravity.CENTER
-                setOnClickListener {
-                    // Never allow the final selected FX band to be switched OFF.
-                    val selectedCount = listOf(fxLowEnabled, fxMidEnabled, fxHighEnabled).count { it }
-                    if (isSelected() && selectedCount <= 1) {
-                        Toast.makeText(this@MainActivity, "Seleziona almeno una banda FX", Toast.LENGTH_SHORT).show()
-                        return@setOnClickListener
-                    }
-                    toggle()
-                    background = android.graphics.drawable.GradientDrawable().apply {
-                        cornerRadius = dp(4).toFloat()
-                        setColor(if (isSelected()) colorDelay else Color.rgb(55,62,72))
-                        setStroke(dp(1), colorDelay)
-                    }
-                    setTextColor(if (isSelected()) Color.BLACK else Color.WHITE)
-                    save(); scheduleUpdate()
-                }
-                background = android.graphics.drawable.GradientDrawable().apply {
-                    cornerRadius = dp(4).toFloat()
-                    setColor(if (isSelected()) colorDelay else Color.rgb(55,62,72))
-                    setStroke(dp(1), colorDelay)
-                }
-                setTextColor(if (isSelected()) Color.BLACK else Color.WHITE)
-            }
-            frequencyRow.addView(button, LinearLayout.LayoutParams(0, -1, 1f).apply {
-                if (frequencyRow.childCount > 0) leftMargin = dp(4)
-            })
-        }
-        addFrequencyButton("FX LOW", { fxLowEnabled }, { fxLowEnabled = !fxLowEnabled })
-        addFrequencyButton("FX MID", { fxMidEnabled }, { fxMidEnabled = !fxMidEnabled })
-        addFrequencyButton("FX HIGH", { fxHighEnabled }, { fxHighEnabled = !fxHighEnabled })
-        delayControls.addView(frequencyRow, LinearLayout.LayoutParams(-1, 0, 1.15f).apply { topMargin = dp(3); bottomMargin = dp(3) })
-
+        // Reserve the original three-button row without rendering or registering any controls.
+        delayControls.addView(View(this), LinearLayout.LayoutParams(-1, 0, 1.15f).apply {
+            topMargin = dp(3); bottomMargin = dp(3)
+        })
 
         val delayFeedbackDial = RotaryControl(
             this, "FEEDBACK", delayFeedbackPercent.toFloat(), 0f, 90f, colorDelay,
@@ -2910,7 +2841,7 @@ class MainActivity : Activity() {
                 throw IllegalStateException("AudioTrack non inizializzato sull'uscita audio")
             }
             captureTrack = track
-            parallelReverbProcessor = SchroederReverb(sampleRate)
+            parallelReverbProcessor = SchroederReverb(sampleRate, sendToneV10 = true)
             clearFxLatencyCalibration()
             fxAppliedPhaseDelayMs = 0f
             handler.post { refreshFxPhaseUi() }
@@ -2974,7 +2905,7 @@ class MainActivity : Activity() {
                                 reverbMix, reverbSize, reverbHpHz, reverbLpHz, false,
                                 reverbOn, reverbFadeMs, delayMix, blockBpm,
                                 delayOn, delayFadeMs, blockDivision, blockManualMs, blockManual, blockMode, delayFeedbackPercent, delayTonePercent,
-                                fxLowEnabled, fxMidEnabled, fxHighEnabled,
+                                true, true, true, // Full-spectrum SEND; old selectors are removed.
                                 reverbLowEnabled, reverbMidEnabled, reverbHighEnabled,
                                 reverbFeedbackPercent, 50, reverbColorPercent,
                                 delaySyncOffsetMs, currentFxPhaseOffsetMs(blockDivision, blockPeriod, blockManual), reverbBeatPercent

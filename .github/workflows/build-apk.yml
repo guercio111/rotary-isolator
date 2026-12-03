@@ -206,6 +206,11 @@ jobs:
           kotlinc RotaryIsolator/app/src/main/java/com/example/rotaryisolator/SchroederReverb.kt tests/LongBeatAndCombDiagnostic.kt -include-runtime -d /tmp/frequalizer-long-comb.jar
           java -Xmx1g -jar /tmp/frequalizer-long-comb.jar
 
+      - name: Test full-band SEND and independent TONE
+        run: |
+          kotlinc RotaryIsolator/app/src/main/java/com/example/rotaryisolator/SchroederReverb.kt tests/SendToneTest.kt -include-runtime -d /tmp/frequalizer-send-tone.jar
+          java -Xmx1g -jar /tmp/frequalizer-send-tone.jar
+
       - name: Build APK
         run: |
           cd extracted/RotaryIsolator
