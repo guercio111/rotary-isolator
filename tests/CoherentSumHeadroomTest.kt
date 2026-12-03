@@ -59,3 +59,5 @@ fun main(){
     }
     println("PASS: measured coherent sum well below clipping, at identical beat intervals")
 }
+
+// Diagnostic only. No timing or production audio modifications.
