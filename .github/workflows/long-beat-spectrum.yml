@@ -1,0 +1,24 @@
+name: 1536 long beat spectrum and switch diagnosis
+on:
+  push:
+    branches:
+      - diagnostic/1543-long-beat-spectrum
+  workflow_dispatch:
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Measure individual long repeats and old history after division changes
+        run: |
+          set -o pipefail
+          kotlinc RotaryIsolator/app/src/main/java/com/example/rotaryisolator/SchroederReverb.kt tests/LongBeatSpectrumDiagnostic.kt -include-runtime -d /tmp/long-beat.jar
+          java -Xmx1g -jar /tmp/long-beat.jar | tee /tmp/long-beat.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: 1536-long-beat-measurements
+          path: /tmp/long-beat.txt
