@@ -2918,7 +2918,7 @@ class MainActivity : Activity() {
                             val diagnostic = dryWetDiagnostic.get()
                             if (diagnostic != null && diagnostic.append(stereoBuffer, wetBuffer, shortCount) &&
                                 dryWetDiagnostic.compareAndSet(diagnostic, null)) {
-                                exportDryWetDiagnostic(diagnostic)
+                                handler.post { chooseDryWetCorrection(diagnostic) }
                             }
                             var written = 0
                             while (written < shortCount && captureRunning) {
@@ -3354,38 +3354,85 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun exportDryWetDiagnostic(diagnostic: DryWetDiagnostic) {
-        Thread({
-            var uri: android.net.Uri? = null
-            try {
-                val stats = diagnostic.stats()
-                val values = android.content.ContentValues().apply {
-                    put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, "FREQUALIZER_TEST_DRY_WET_" + System.currentTimeMillis() + ".wav")
-                    put(android.provider.MediaStore.MediaColumns.MIME_TYPE, "audio/wav")
-                    put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, android.os.Environment.DIRECTORY_DOWNLOADS)
-                    put(android.provider.MediaStore.MediaColumns.IS_PENDING, 1)
+    private fun chooseDryWetCorrection(diagnostic: DryWetDiagnostic) {
+        if (isFinishing || isDestroyed) return
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18),dp(10),dp(18),dp(10))
+        }
+        val info = TextView(this).apply {
+            text = "Latenza stimata: " + "%.1f".format(diagnostic.latencyMs) + " ms\n" +
+                "Correzione solo WAV: 0 ms\n" +
+                "Prova -39 ms per confrontare il precedente disallineamento. Non modifica la riproduzione dal vivo."
+        }
+        val slider = SeekBar(this).apply {
+            max = 500
+            progress = 250
+            setOnSeekBarChangeListener(object: SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(seek: SeekBar?, progress: Int, fromUser: Boolean) {
+                    info.text = "Latenza stimata: " + "%.1f".format(diagnostic.latencyMs) + " ms\n" +
+                        "Correzione solo WAV: " + (progress-250) + " ms\n" +
+                        "La correzione non modifica la riproduzione dal vivo."
                 }
+                override fun onStartTrackingTouch(seek: SeekBar?) {}
+                override fun onStopTrackingTouch(seek: SeekBar?) {}
+            })
+        }
+        panel.addView(info)
+        panel.addView(slider)
+        panel.addView(Button(this).apply {
+            text = "PROVA -39 ms (ipotesi precedente)"
+            setOnClickListener { slider.progress = 211 }
+        })
+        AlertDialog.Builder(this).setTitle("ALLINEAMENTO SOLO REGISTRAZIONE")
+            .setView(panel)
+            .setNegativeButton("ANNULLA",null)
+            .setPositiveButton("SALVA 3 WAV") { _,_ -> exportDryWetDiagnostic(diagnostic,slider.progress-250) }
+            .show()
+    }
+
+    private fun exportDryWetDiagnostic(diagnostic: DryWetDiagnostic, correctionMs: Int) {
+        Thread({
+            val created = mutableListOf<android.net.Uri>()
+            try {
                 val resolver = contentResolver
-                val dest = resolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-                    ?: error("Creazione WAV non riuscita")
-                uri = dest
-                resolver.openOutputStream(dest)?.buffered()?.use { diagnostic.writeWav(it) }
-                    ?: error("Scrittura WAV non riuscita")
-                resolver.update(dest, android.content.ContentValues().apply {
+                val stem = "FREQUALIZER_TEST_" + System.currentTimeMillis()
+                fun save(suffix: String, writer: (java.io.OutputStream) -> Unit) {
+                    val values = android.content.ContentValues().apply {
+                        put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, stem + suffix + ".wav")
+                        put(android.provider.MediaStore.MediaColumns.MIME_TYPE, "audio/wav")
+                        put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, android.os.Environment.DIRECTORY_DOWNLOADS)
+                        put(android.provider.MediaStore.MediaColumns.IS_PENDING, 1)
+                    }
+                    val dest = resolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                        ?: error("Creazione WAV non riuscita")
+                    created.add(dest)
+                    resolver.openOutputStream(dest)?.buffered()?.use { writer(it) }
+                        ?: error("Scrittura WAV non riuscita")
+                }
+                save("_DRY_RAW") { diagnostic.writeRaw(it,false) }
+                save("_WET_RAW") { diagnostic.writeRaw(it,true) }
+                val offset = diagnostic.latencyMs + correctionMs
+                save("_COMPARE_" + "%.1f".format(java.util.Locale.US,offset) + "ms") { diagnostic.writeWav(it,correctionMs) }
+                for(dest in created) resolver.update(dest, android.content.ContentValues().apply {
                     put(android.provider.MediaStore.MediaColumns.IS_PENDING, 0)
                 }, null, null)
+                val stats = diagnostic.stats(correctionMs)
                 val peakDb = 20.0 * kotlin.math.log10(maxOf(1,stats.peak)/32768.0)
                 val overPercent = 100.0 * stats.over / stats.total
                 handler.post {
                     if (!isFinishing && !isDestroyed) AlertDialog.Builder(this)
                         .setTitle("TEST DRY/WET PRONTO")
-                        .setMessage("WAV salvato in Download. Metti in pausa Morphe e disattiva gli effetti prima di ascoltarlo.\\n\\n0–12 s: originale\\n13–25 s: solo effetto\\n26–38 s: somma controllata\\n\\nLatenza stimata: " +
-                            "%.1f".format(diagnostic.latencyMs) + " ms\\nPicco somma teorica: " + "%.1f".format(peakDb) +
-                            " dBFS\\nCampioni oltre 0 dBFS: " + "%.2f".format(overPercent) + "%")
+                        .setMessage("Tre WAV in Download: DRY_RAW e WET_RAW senza modifiche, COMPARE per ascolto.\n\n" +
+                            "Metti in pausa Morphe e disattiva gli effetti. COMPARE: 0–12 s originale, 13–25 s effetto, 26–38 s somma.\n\n" +
+                            "Offset ricostruzione: " + "%.1f".format(offset) + " ms\n" +
+                            "Picco somma teorica: " + "%.1f".format(peakDb) + " dBFS\n" +
+                            "Campioni oltre soglia: " + "%.2f".format(overPercent) + "%\n" +
+                            "La somma è simulata, non registrata all'uscita fisica.")
                         .setPositiveButton("OK",null).show()
                 }
             } catch (t: Throwable) {
-                uri?.let { try { contentResolver.delete(it,null,null) } catch (_:Throwable) {} }
+                for(dest in created) try { contentResolver.delete(dest,null,null) } catch (_:Throwable) {}
                 handler.post { android.widget.Toast.makeText(this,"Test WAV: " + t.message,android.widget.Toast.LENGTH_LONG).show() }
             }
         }, "Frequalizer-DryWetExport").start()
@@ -3416,7 +3463,7 @@ class MainActivity : Activity() {
         defaultsRow.addView(defaultsSwitch)
         panel.addView(defaultsRow)
         panel.addView(Button(this).apply {
-            text = "TEST DRY/WET • REGISTRA 12 s"
+            text = "TEST DRY/WET • REGISTRA 17 s"
             setOnClickListener {
                 if (android.os.Build.VERSION.SDK_INT < 29 || !captureRunning || !delayOn ||
                     !fxOutputLatencyMs.isFinite() || fxOutputLatencyMs !in 0f..2000f) {
@@ -3425,7 +3472,7 @@ class MainActivity : Activity() {
                     android.widget.Toast.makeText(this@MainActivity,"Test già in registrazione",android.widget.Toast.LENGTH_SHORT).show()
                 } else {
                     AlertDialog.Builder(this@MainActivity).setTitle("Test audio locale")
-                        .setMessage("Registra 12 secondi di audio originale e ritorno effetti in un WAV locale. Nessun invio online. Mantieni musica, fase e controlli fermi fino alla fine.")
+                        .setMessage("Registra 16,5 secondi di audio originale e ritorno effetti, con margini per riallineare una sezione di 12 secondi. Nessun invio online. Mantieni musica, fase e controlli fermi fino alla fine.")
                         .setNegativeButton("ANNULLA",null)
                         .setPositiveButton("REGISTRA") { _,_ ->
                             if (captureRunning && delayOn && fxOutputLatencyMs.isFinite() && fxOutputLatencyMs in 0f..2000f) {
