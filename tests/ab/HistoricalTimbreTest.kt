@@ -8,63 +8,63 @@ private class Engine(val name:String,val processor:Any,val step:(ShortArray,Shor
     fun gain()=limiter.getFloat(processor)
 }
 private fun engine(which:Int):Engine {
-    if(which==$i){
-        val d=$n(RATE)
-        return Engine(names[$i],d){input,out,mode,division,feedback,phase,mix->
+    if(which==0){
+        val d=Dsp1501(RATE)
+        return Engine(names[0],d){input,out,mode,division,feedback,phase,mix->
             d.process(input,out,BLOCK,0,50,420,14000,false,false,300,
                 delayMixPercent=mix,delayBpm=120f,delayEnabled=true,delayFadeMs=300,
                 delayDivision=division,delayManualMode=false,delayMode=mode,
                 delayFeedbackPercent=feedback,delayTonePercent=50,fxLowEnabled=true,fxMidEnabled=true,fxHighEnabled=true,fxPhaseOffsetMs=phase)
         }
     }
-    else if(which==$i){
-        val d=$n(RATE)
-        return Engine(names[$i],d){input,out,mode,division,feedback,phase,mix->
+    else if(which==1){
+        val d=Dsp1503(RATE)
+        return Engine(names[1],d){input,out,mode,division,feedback,phase,mix->
             d.process(input,out,BLOCK,0,50,420,14000,false,false,300,
                 delayMixPercent=mix,delayBpm=120f,delayEnabled=true,delayFadeMs=300,
                 delayDivision=division,delayManualMode=false,delayMode=mode,
                 delayFeedbackPercent=feedback,delayTonePercent=50,fxLowEnabled=true,fxMidEnabled=true,fxHighEnabled=true,fxPhaseOffsetMs=phase)
         }
     }
-    else if(which==$i){
-        val d=$n(RATE)
-        return Engine(names[$i],d){input,out,mode,division,feedback,phase,mix->
+    else if(which==2){
+        val d=Dsp1504(RATE)
+        return Engine(names[2],d){input,out,mode,division,feedback,phase,mix->
             d.process(input,out,BLOCK,0,50,420,14000,false,false,300,
                 delayMixPercent=mix,delayBpm=120f,delayEnabled=true,delayFadeMs=300,
                 delayDivision=division,delayManualMode=false,delayMode=mode,
                 delayFeedbackPercent=feedback,delayTonePercent=50,fxLowEnabled=true,fxMidEnabled=true,fxHighEnabled=true,fxPhaseOffsetMs=phase)
         }
     }
-    else if(which==$i){
-        val d=$n(RATE,sendToneV10=true)
-        return Engine(names[$i],d){input,out,mode,division,feedback,phase,mix->
+    else if(which==3){
+        val d=SchroederReverb(RATE,sendToneV10=true)
+        return Engine(names[3],d){input,out,mode,division,feedback,phase,mix->
             d.process(input,out,BLOCK,0,50,420,14000,false,false,300,
                 delayMixPercent=mix,delayBpm=120f,delayEnabled=true,delayFadeMs=300,
                 delayDivision=division,delayManualMode=false,delayMode=mode,
                 delayFeedbackPercent=feedback,delayTonePercent=50,fxLowEnabled=true,fxMidEnabled=true,fxHighEnabled=true,fxPhaseOffsetMs=phase)
         }
     }
-    else if(which==$i){
-        val d=$n(RATE,sendToneV10=true)
-        return Engine(names[$i],d){input,out,mode,division,feedback,phase,mix->
+    else if(which==4){
+        val d=Dsp1523OldLimiter(RATE,sendToneV10=true)
+        return Engine(names[4],d){input,out,mode,division,feedback,phase,mix->
             d.process(input,out,BLOCK,0,50,420,14000,false,false,300,
                 delayMixPercent=mix,delayBpm=120f,delayEnabled=true,delayFadeMs=300,
                 delayDivision=division,delayManualMode=false,delayMode=mode,
                 delayFeedbackPercent=feedback,delayTonePercent=50,fxLowEnabled=true,fxMidEnabled=true,fxHighEnabled=true,fxPhaseOffsetMs=phase)
         }
     }
-    else if(which==$i){
-        val d=$n(RATE,sendToneV10=true)
-        return Engine(names[$i],d){input,out,mode,division,feedback,phase,mix->
+    else if(which==5){
+        val d=Dsp1523UnityReturn(RATE,sendToneV10=true)
+        return Engine(names[5],d){input,out,mode,division,feedback,phase,mix->
             d.process(input,out,BLOCK,0,50,420,14000,false,false,300,
                 delayMixPercent=mix,delayBpm=120f,delayEnabled=true,delayFadeMs=300,
                 delayDivision=division,delayManualMode=false,delayMode=mode,
                 delayFeedbackPercent=feedback,delayTonePercent=50,fxLowEnabled=true,fxMidEnabled=true,fxHighEnabled=true,fxPhaseOffsetMs=phase)
         }
     }
-    else if(which==$i){
-        val d=$n(RATE,sendToneV10=true)
-        return Engine(names[$i],d){input,out,mode,division,feedback,phase,mix->
+    else if(which==6){
+        val d=Dsp1523Matched(RATE,sendToneV10=true)
+        return Engine(names[6],d){input,out,mode,division,feedback,phase,mix->
             d.process(input,out,BLOCK,0,50,420,14000,false,false,300,
                 delayMixPercent=mix,delayBpm=120f,delayEnabled=true,delayFadeMs=300,
                 delayDivision=division,delayManualMode=false,delayMode=mode,
