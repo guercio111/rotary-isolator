@@ -2879,7 +2879,7 @@ class MainActivity : Activity() {
                 throw IllegalStateException("AudioTrack non inizializzato sull'uscita audio")
             }
             captureTrack = track
-            parallelReverbProcessor = StereoFxProcessor(sampleRate, historicalSelectableSend = true, restored1506Audio = true)
+            parallelReverbProcessor = StereoFxProcessor(sampleRate, historicalSelectableSend = true, restored1506Audio = true, complementaryFxBands = true)
             clearFxLatencyCalibration()
             fxAppliedPhaseDelayMs = 0f
             handler.post { refreshFxPhaseUi() }

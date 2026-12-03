@@ -16,7 +16,7 @@ import kotlin.math.pow
  * replaces the audible parallel-comb character of the previous experiment.
  * Input and output all-pass diffusion soften the onset and merge the late tail.
  */
-internal class SchroederReverb(private val sampleRate: Int, private val legacySpectralCleanup: Boolean = false, private val sendToneV10: Boolean = false, private val historicalSelectableSend: Boolean = false, private val historicalVoicing1174: Boolean = false, private val isolateHistoricalMemory: Boolean = false, private val restored1506Audio: Boolean = false) {
+internal class SchroederReverb(private val sampleRate: Int, private val legacySpectralCleanup: Boolean = false, private val sendToneV10: Boolean = false, private val historicalSelectableSend: Boolean = false, private val historicalVoicing1174: Boolean = false, private val isolateHistoricalMemory: Boolean = false, private val restored1506Audio: Boolean = false, private val complementaryFxBands: Boolean = false) {
     // Experimental SEND tone: two stable, topology-preserving Butterworth
     // sections. The wet return alone is filtered; the delay loop never sees TONE.
     internal class SendTone(private val rate: Int) {
@@ -399,6 +399,13 @@ internal class SchroederReverb(private val sampleRate: Int, private val legacySp
     // even when a band is not selected, so their filter states never go stale.
     // The second split is applied only to the remainder above the LOW crossover:
     // LOW + MID + HIGH therefore reconstruct the original full-band signal.
+    // Complementary first-order send: selected adjacent bands sum to the
+    // original upper signal, not a phase-rotated all-pass reconstruction.
+    // No audio delay line or clock correction is introduced.
+    private val fxComplementLowAlpha = (1.0 - exp(-2.0 * PI * 250.0 / sampleRate)).toFloat()
+    private val fxComplementMidAlpha = (1.0 - exp(-2.0 * PI * 2500.0 / sampleRate)).toFloat()
+    private var fxComplementLow = 0f
+    private var fxComplementMid = 0f
     private val fxLowMidSplit = LinkwitzRileySplit(sampleRate, 250f)
     private val fxMidHighSplit = LinkwitzRileySplit(sampleRate, 2500f)
     // Fast but click-safe V10-style band switching: ~6 ms time constant.
@@ -473,6 +480,8 @@ internal class SchroederReverb(private val sampleRate: Int, private val legacySp
         sendTone.clear()
         fxLowMidSplit.clear()
         fxMidHighSplit.clear()
+        fxComplementLow = 0f
+        fxComplementMid = 0f
         smoothedFxLow = 1f
         smoothedFxMid = 1f
         smoothedFxHigh = 1f
@@ -824,10 +833,23 @@ internal class SchroederReverb(private val sampleRate: Int, private val legacySp
             val x = if (sendToneV10 && !historicalSelectableSend) {
                 source
             } else {
-                val lowBand = fxLowMidSplit.processLow(source)
-                val upperBand = fxLowMidSplit.processHigh(source)
-                val midBand = fxMidHighSplit.processLow(upperBand)
-                val highBand = fxMidHighSplit.processHigh(upperBand)
+                val lowBand: Float
+                val upperBand: Float
+                val midBand: Float
+                val highBand: Float
+                if (complementaryFxBands) {
+                    fxComplementLow += fxComplementLowAlpha * (source - fxComplementLow)
+                    lowBand = fxComplementLow
+                    upperBand = source - lowBand
+                    fxComplementMid += fxComplementMidAlpha * (upperBand - fxComplementMid)
+                    midBand = fxComplementMid
+                    highBand = upperBand - midBand
+                } else {
+                    lowBand = fxLowMidSplit.processLow(source)
+                    upperBand = fxLowMidSplit.processHigh(source)
+                    midBand = fxMidHighSplit.processLow(upperBand)
+                    highBand = fxMidHighSplit.processHigh(upperBand)
+                }
                 // At least one band is enforced by the UI and startup preference repair.
                 // When all three are selected, bypass crossover reconstruction for true full-band unity.
                 val allBandsSelected = fxLowEnabled && fxMidEnabled && fxHighEnabled

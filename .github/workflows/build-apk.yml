@@ -232,6 +232,11 @@ jobs:
           kotlinc RotaryIsolator/app/src/main/java/com/example/rotaryisolator/SchroederReverb.kt RotaryIsolator/app/src/main/java/com/example/rotaryisolator/StereoFxProcessor.kt tests/Restored1506AudioTest.kt -include-runtime -d /tmp/restored1506.jar
           java -Xmx1g -jar /tmp/restored1506.jar
 
+      - name: Verify complementary FX send spectral sum
+        run: |
+          kotlinc RotaryIsolator/app/src/main/java/com/example/rotaryisolator/SchroederReverb.kt tests/ComplementaryFxSendTest.kt -include-runtime -d /tmp/complementary-fx.jar
+          java -Xmx1g -jar /tmp/complementary-fx.jar
+
       - name: Build APK
         run: |
           cd extracted/RotaryIsolator

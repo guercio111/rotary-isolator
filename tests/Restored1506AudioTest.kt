@@ -3,7 +3,7 @@ import kotlin.math.*
 private const val RATE=48000
 private const val B=1024
 fun main(){
-    val p=StereoFxProcessor(RATE,historicalSelectableSend=true,restored1506Audio=true)
+    val p=StereoFxProcessor(RATE,historicalSelectableSend=true,restored1506Audio=true,complementaryFxBands=true)
     val dry=ShortArray(B*2);val wet=ShortArray(B*2)
     val fractions=doubleArrayOf(1.0/16,1.0/8,0.25,0.5,0.75,1.0,2.0,4.0,8.0,16.0)
     fun run(div:Int,mode:Int,fb:Int,tone:Int,phase:Float=0f){
