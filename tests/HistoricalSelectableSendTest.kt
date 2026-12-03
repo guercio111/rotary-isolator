@@ -71,3 +71,5 @@ fun main(){
     }
     println("PASS: default PCM identity; historical sends preserve impulse timing; all ten divisions; clean-loop zero feedback and phase invariance")
 }
+
+// CI trial: 1530 baseline, scalar feedback only.
