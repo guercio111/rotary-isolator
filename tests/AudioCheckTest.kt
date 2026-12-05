@@ -136,5 +136,31 @@ fun main() {
     phase.setLimiterTestMode(7)
     runPhase(0f);val baseInteger=phase.rawTapMs()
     runPhase(40f);check(abs(phase.rawTapMs()-baseInteger-40f)<0.1f)
-    println("PASS: integer tap, read-position counters, F/G identity at integer delay, fader and prior diagnostics")
+    // H: same amplitude response as original LR4 recombination for
+    // MID+HIGH, but without the second crossover's phase rotation.
+    // Verify using actual filter output, not a separate theoretical model.
+    fun compareBands(hz: Double, low: Boolean, mid:Boolean, high:Boolean): Pair<Double,Double> {
+        val original=RawBandSelector(48000)
+        val simplified=RawBandSelector(48000)
+        var e0=0.0;var e1=0.0;var delta=0.0
+        for(i in 0 until 48000) {
+            val sample=sin(2*PI*hz*i/48000).toFloat()*0.5f
+            val v0=original.tick(sample,low,mid,high)
+            val v1=simplified.tick(sample,low,mid,high,true)
+            if(i>=24000) {e0+=v0*v0;e1+=v1*v1;delta+=(v0-v1)*(v0-v1)}
+        }
+        check(abs(10*log10(e1/e0))<0.03) {"H gain mismatch at "+hz}
+        return Pair(e0,delta)
+    }
+    for(hz in listOf(100.0,250.0,500.0,1000.0,2500.0,4000.0,8000.0,12000.0)) {
+        compareBands(hz,false,true,true)
+    }
+    val difference=compareBands(2500.0,false,true,true)
+    check(difference.second>difference.first*3.8) // LR4 sum is near -1 at crossover
+    check(compareBands(2500.0,false,false,true).second<0.00001)
+    check(compareBands(2500.0,true,true,true).second==0.0)
+    phase.setLimiterTestMode(8)
+    runPhase(0f);val baseDirect=phase.rawTapMs()
+    runPhase(40f);check(abs(phase.rawTapMs()-baseDirect-40f)<0.1f)
+    println("PASS: matched MID+HIGH magnitude, phase simplification, single-band preservation, fader and prior diagnostics")
 }

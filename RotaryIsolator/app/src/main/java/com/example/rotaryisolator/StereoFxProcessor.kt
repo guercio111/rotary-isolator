@@ -23,7 +23,7 @@ internal class StereoFxProcessor(private val sampleRate: Int, private val blockF
         else if (testMode >= 3 && rawWasActive) (rawCheck?.tapFrames ?: 0)*1000f/sampleRate else 0f
     fun requestDelayReset() { reset.set(true) }
     fun setLimiterTestMode(mode: Int) {
-        testMode = mode.coerceIn(0,7)
+        testMode = mode.coerceIn(0,8)
         val internalMode = if (testMode >= 3) 0 else testMode
         left.setLimiterTestMode(internalMode); right.setLimiterTestMode(internalMode)
     }
@@ -105,7 +105,7 @@ internal class StereoFxProcessor(private val sampleRate: Int, private val blockF
             if (previousRawMode != testMode) raw.resetReadStats()
             rawPeak = raw.process(input, output, count, delayEnabled, delayMixPercent,
                 testMode >= 4, fxLowEnabled, fxMidEnabled, fxHighEnabled,
-                if (testMode >= 5) rawTrace else null, testMode >= 6, testMode == 7)
+                if (testMode >= 5) rawTrace else null, testMode >= 6, testMode == 7, testMode == 8)
             previousRawMode = testMode
             rawWasActive = delayEnabled
         } else {
@@ -168,7 +168,7 @@ internal class RawSingleTap(private val rate: Int) {
     }
     fun process(input: ShortArray, output: ShortArray, frames: Int, enabled: Boolean, mix: Int,
                 selectBands: Boolean = false, low: Boolean = true, mid: Boolean = true, high: Boolean = true,
-                trace: RawTapTrace? = null, singleTap: Boolean = false, integerTap: Boolean = false): Float {
+                trace: RawTapTrace? = null, singleTap: Boolean = false, integerTap: Boolean = false, directMidHigh: Boolean = false): Float {
         safetySamples = 0
         if (!enabled) {
             valid=0
@@ -213,7 +213,7 @@ internal class RawSingleTap(private val rate: Int) {
                 } else sample.toFloat()
                 // The exact same crossover as production, on the fixed tap.
                 // Keep state warm in RAW mode so C/D share the same history.
-                val filtered = filters[ch].tick(dynamicSample/32768f,low,mid,high)
+                val filtered = filters[ch].tick(dynamicSample/32768f,low,mid,high,directMidHigh)
                 val unbounded = if (selectBands && !(low && mid && high))
                     (filtered*32768f*gain*handoffGain).toInt() else (dynamicSample*gain*handoffGain).toInt()
                 if (unbounded < -32768 || unbounded > 32767) safetySamples++
@@ -241,7 +241,7 @@ internal class RawBandSelector(rate: Int) {
     private var m=1f
     private var h=1f
     fun clear() { first.clear(); second.clear(); l=1f;m=1f;h=1f }
-    fun tick(x:Float, low:Boolean, mid:Boolean, high:Boolean):Float {
+    fun tick(x:Float, low:Boolean, mid:Boolean, high:Boolean, directMidHigh:Boolean = false):Float {
         val lo=first.processLow(x)
         val upper=first.processHigh(x)
         val mi=second.processLow(upper)
@@ -249,7 +249,13 @@ internal class RawBandSelector(rate: Int) {
         l+=((if(low)1f else 0f)-l)*alpha
         m+=((if(mid)1f else 0f)-m)*alpha
         h+=((if(high)1f else 0f)-h)*alpha
-        return if(low&&mid&&high)x else lo*l+mi*m+hi*h
+        // Keep both LR4 branches warm. Only their common gain is routed
+        // directly around the redundant 2.5 kHz split, with existing 6 ms
+        // smoothing. No change to HP250, level, taps or single-band steady state.
+        if(low&&mid&&high) return x
+        if(!directMidHigh) return lo*l+mi*m+hi*h
+        val common=minOf(m,h)
+        return lo*l+upper*common+mi*(m-common)+hi*(h-common)
     }
 }
 
