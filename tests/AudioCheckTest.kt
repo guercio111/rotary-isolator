@@ -95,5 +95,27 @@ fun main() {
     }
     runPhase(0f);val baseTap=phase.rawTapMs()
     runPhase(40f);check(abs(phase.rawTapMs()-baseTap-40f)<0.1f)
-    println("PASS: raw fixed and dynamic taps, LR4, actual fader phase trace and prior diagnostics")
+    // F never sums different taps. Integer stationary reads match E exactly.
+    val single=RawSingleTap(48000)
+    single.start(5);dynamic.start(5)
+    trace.old.fill(5f);trace.next.fill(5f);trace.blend.fill(1f)
+    dynamic.process(rawInput,co,20,true,100,true,false,true,true,trace)
+    single.process(rawInput,dout,20,true,100,true,false,true,true,trace,true)
+    check(co.contentEquals(dout))
+    // First half: old coordinate only; second half: new only.
+    // Midpoint: zero gain. No simultaneous read mixing.
+    for(blend in listOf(0.25f,0.5f,0.75f)) {
+        single.start(5)
+        trace.old.fill(2f);trace.next.fill(4f);trace.blend.fill(blend)
+        single.process(rawInput,dout,20,true,100,true,true,true,true,trace,true)
+        for(i in 10 until 40) {
+            val age=if(blend<0.5f)4 else 8
+            val expected=(rawInput[i-age]*0.89125094f*abs(1f-2f*blend)).toInt()
+            check(dout[i].toInt()==expected)
+        }
+    }
+    phase.setLimiterTestMode(6)
+    runPhase(0f);val baseSingle=phase.rawTapMs()
+    runPhase(40f);check(abs(phase.rawTapMs()-baseSingle-40f)<0.1f)
+    println("PASS: E/F stationary identity, single tap nonoverlap, fader response and prior diagnostics")
 }

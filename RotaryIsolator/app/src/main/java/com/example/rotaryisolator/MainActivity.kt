@@ -3465,7 +3465,7 @@ class MainActivity : Activity() {
             setOnCheckedChangeListener { _, checked -> audioCheckEnabled = checked }
         }
         panel.addView(checkSwitch,LinearLayout.LayoutParams(-1,dp(48)))
-        val limiterTestNames = arrayOf("NORMALE (1558)", "A: LIMITER FX ON / -8 dB", "B: LIMITER FX BYPASS / -8 dB", "C: RAW PCM / SINGOLO TAP", "D: RAW PCM + LOW/MID/HIGH", "E: RAW + BANDS + SYNC/FADER")
+        val limiterTestNames = arrayOf("NORMALE (1558)", "A: LIMITER FX ON / -8 dB", "B: LIMITER FX BYPASS / -8 dB", "C: RAW PCM / SINGOLO TAP", "D: RAW PCM + LOW/MID/HIGH", "E: RAW + BANDS + SYNC/FADER", "F: RAW + BANDS + SINGLE TAP")
         panel.addView(Button(this).apply {
             text = "TEST FX: " + limiterTestNames[limiterTestMode]
             setOnClickListener {

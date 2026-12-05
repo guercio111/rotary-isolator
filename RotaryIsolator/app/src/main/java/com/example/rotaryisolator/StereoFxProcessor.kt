@@ -17,12 +17,12 @@ internal class StereoFxProcessor(private val sampleRate: Int, private val blockF
     private var rawPeak = 0f
     private val rawTrace = RawTapTrace(blockFrames)
     private var previousRawMode = 0
-    fun rawHandoffFraction(count: Int) = if (testMode == 5 && rawWasActive && count > 0) rawTrace.handoffs(count).toFloat()/count else 0f
-    fun rawTapMs() = if (testMode == 5 && rawWasActive) rawTrace.lastTap*1000f/sampleRate
+    fun rawHandoffFraction(count: Int) = if (testMode >= 5 && rawWasActive && count > 0) rawTrace.handoffs(count).toFloat()/count else 0f
+    fun rawTapMs() = if (testMode >= 5 && rawWasActive) rawTrace.lastTap*1000f/sampleRate
         else if (testMode >= 3 && rawWasActive) (rawCheck?.tapFrames ?: 0)*1000f/sampleRate else 0f
     fun requestDelayReset() { reset.set(true) }
     fun setLimiterTestMode(mode: Int) {
-        testMode = mode.coerceIn(0,5)
+        testMode = mode.coerceIn(0,6)
         val internalMode = if (testMode >= 3) 0 else testMode
         left.setLimiterTestMode(internalMode); right.setLimiterTestMode(internalMode)
     }
@@ -83,7 +83,7 @@ internal class StereoFxProcessor(private val sampleRate: Int, private val blockF
         val resetNow = reset.getAndSet(false)
         if (resetNow) { left.requestDelayReset(); right.requestDelayReset() }
         for (i in 0 until count) { l[i] = input[2*i]; r[i] = input[2*i+1] }
-        left.diagnosticTapTrace = if (testMode == 5) rawTrace else null
+        left.diagnosticTapTrace = if (testMode >= 5) rawTrace else null
         left.process(l, wl, count, mixPercent, roomSize, hpHz, lpHz, freeze, inputEnabled, fadeMs, delayMixPercent, delayBpm, delayEnabled, delayFadeMs, delayDivision, delayManualTimeMs, delayManualMode, delayMode, delayFeedbackPercent, delayTonePercent, fxLowEnabled, fxMidEnabled, fxHighEnabled, reverbLowEnabled, reverbMidEnabled, reverbHighEnabled, reverbFeedbackPercent, reverbDecayPercent, reverbColorPercent, delaySyncOffsetMs, fxPhaseOffsetMs, reverbBeatPercent)
         right.process(r, wr, count, mixPercent, roomSize, hpHz, lpHz, freeze, inputEnabled, fadeMs, delayMixPercent, delayBpm, delayEnabled, delayFadeMs, delayDivision, delayManualTimeMs, delayManualMode, delayMode, delayFeedbackPercent, delayTonePercent, fxLowEnabled, fxMidEnabled, fxHighEnabled, reverbLowEnabled, reverbMidEnabled, reverbHighEnabled, reverbFeedbackPercent, reverbDecayPercent, reverbColorPercent, delaySyncOffsetMs, fxPhaseOffsetMs, reverbBeatPercent)
         // Keep the entire normal engine running: no change to clock, phase,
@@ -91,7 +91,7 @@ internal class StereoFxProcessor(private val sampleRate: Int, private val blockF
         if (testMode >= 3) {
             val raw = rawCheck ?: RawSingleTap(sampleRate).also { rawCheck = it }
             val key = delayDivision.coerceIn(0,9) + (if (delayManualMode) 10 else 0)
-            if (!rawWasActive || resetNow || (testMode != 5 && (key != rawKey || previousRawMode == 5))) {
+            if (!rawWasActive || resetNow || (testMode < 5 && (key != rawKey || previousRawMode >= 5))) {
                 val period = if (delayManualMode) delayManualTimeMs.coerceIn(30f, if (delayMode == 0) 500f else 8000f)
                     else 60000f/delayBpm.coerceIn(60f,180f)*RAW_BEATS[delayDivision.coerceIn(0,9)]
                 // Diagnostic tap intentionally fixed at entry: no interpolation,
@@ -100,10 +100,10 @@ internal class StereoFxProcessor(private val sampleRate: Int, private val blockF
                 raw.start(kotlin.math.round((period + left.getFxPhaseDelayMs())*sampleRate/1000f).toInt())
                 rawKey = key
             }
-            if (testMode == 5 && count > 0) rawTrace.lastTap = rawTrace.next[count-1]
+            if (testMode >= 5 && count > 0) rawTrace.lastTap = rawTrace.next[count-1]
             rawPeak = raw.process(input, output, count, delayEnabled, delayMixPercent,
                 testMode >= 4, fxLowEnabled, fxMidEnabled, fxHighEnabled,
-                if (testMode == 5) rawTrace else null)
+                if (testMode >= 5) rawTrace else null, testMode == 6)
             previousRawMode = testMode
             rawWasActive = delayEnabled
         } else {
@@ -147,7 +147,7 @@ internal class RawSingleTap(private val rate: Int) {
     }
     fun process(input: ShortArray, output: ShortArray, frames: Int, enabled: Boolean, mix: Int,
                 selectBands: Boolean = false, low: Boolean = true, mid: Boolean = true, high: Boolean = true,
-                trace: RawTapTrace? = null): Float {
+                trace: RawTapTrace? = null, singleTap: Boolean = false): Float {
         safetySamples = 0
         if (!enabled) {
             valid=0
@@ -160,11 +160,19 @@ internal class RawSingleTap(private val rate: Int) {
         for(i in 0 until frames) {
             val write=cursor*2
             val read=((cursor-tapFrames+capacity)%capacity)*2
+            // F uses the real production phase schedule, but never sums
+            // different read coordinates. At a handoff, fade the old tap
+            // down, switch at silence, then fade the new tap up. Keep E's
+            // interpolation and band filters exactly the same.
+            val separatedHandoff = singleTap && trace != null &&
+                trace.old[i] != trace.next[i] && trace.blend[i] > 0f && trace.blend[i] < 1f
+            val handoffGain = if(separatedHandoff) kotlin.math.abs(1f-2f*trace!!.blend[i]) else 1f
             for(ch in 0..1) {
                 val sample=if(valid>=tapFrames) history[read+ch].toInt() else 0
                 val dynamicSample = if (trace != null) {
                     val blend=trace.blend[i]
-                    if(blend>=1f) readFractional(trace.next[i],ch)
+                    if(singleTap) readFractional(if(blend<0.5f) trace.old[i] else trace.next[i],ch)
+                    else if(blend>=1f) readFractional(trace.next[i],ch)
                     else if(blend<=0f) readFractional(trace.old[i],ch)
                     else readFractional(trace.old[i],ch)*(1f-blend)+readFractional(trace.next[i],ch)*blend
                 } else sample.toFloat()
@@ -172,7 +180,7 @@ internal class RawSingleTap(private val rate: Int) {
                 // Keep state warm in RAW mode so C/D share the same history.
                 val filtered = filters[ch].tick(dynamicSample/32768f,low,mid,high)
                 val unbounded = if (selectBands && !(low && mid && high))
-                    (filtered*32768f*gain).toInt() else (dynamicSample*gain).toInt()
+                    (filtered*32768f*gain*handoffGain).toInt() else (dynamicSample*gain*handoffGain).toInt()
                 if (unbounded < -32768 || unbounded > 32767) safetySamples++
                 val value = unbounded.coerceIn(-32768,32767)
                 history[write+ch]=input[i*2+ch]
