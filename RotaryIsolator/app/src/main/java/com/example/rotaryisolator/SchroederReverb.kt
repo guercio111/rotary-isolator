@@ -161,7 +161,7 @@ internal class SchroederReverb(private val sampleRate: Int, private val legacySp
         fun clear() { z1 = 0f; z2 = 0f }
     }
 
-    private class LinkwitzRileySplit(sampleRate: Int, cutoffHz: Float) {
+    internal class LinkwitzRileySplit(sampleRate: Int, cutoffHz: Float) {
         private val low1 = Biquad(sampleRate, cutoffHz, false)
         private val low2 = Biquad(sampleRate, cutoffHz, false)
         private val high1 = Biquad(sampleRate, cutoffHz, true)

@@ -50,5 +50,24 @@ fun main() {
     raw.start(5)
     raw.process(rawInput,rawOutput,20,false,100)
     check(rawOutput.all{it==0.toShort()})
-    println("PASS: known interference, clipping, silence, bit-identical observer output, limiter A/B safety and raw stereo single tap")
+    // C/D are bit-identical when all bands are selected, with the same tap.
+    val c=RawSingleTap(48000); val d=RawSingleTap(48000)
+    c.start(5); d.start(5)
+    val co=ShortArray(40); val dout=ShortArray(40)
+    c.process(rawInput,co,20,true,100)
+    d.process(rawInput,dout,20,true,100,true,true,true,true)
+    check(co.contentEquals(dout))
+    // Measure band selector after settling, using the real production LR4.
+    fun bandRms(hz: Double): Double {
+        val selector=RawBandSelector(48000)
+        var energy=0.0
+        for(i in 0 until 48000) {
+            val value=selector.tick(sin(2*PI*hz*i/48000).toFloat(),false,true,true)
+            if(i>=24000) energy+=value*value
+        }
+        return sqrt(energy/24000)
+    }
+    check(bandRms(50.0)<0.01)
+    check(bandRms(1000.0)>0.65)
+    println("PASS: RAW single tap, LR4 selected bands, identical C/D all-bands reference and prior diagnostics")
 }

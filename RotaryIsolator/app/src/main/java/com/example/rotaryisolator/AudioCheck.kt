@@ -66,7 +66,7 @@ internal class AudioCheck(private val rate: Int) : AutoCloseable {
                     val result = analyzer.measure(dry,wet)
                     val divisionName = arrayOf("1/16","1/8","1/4","1/2","3/4","1","2","4","8","16")[division.coerceIn(0,9)]
                     val modeName = arrayOf("SHORT","LONG","DUB")[mode.coerceIn(0,2)]
-                    val testName = arrayOf("NORMAL","A ON -8dB","B BYPASS -8dB","C RAW PCM -1dB")[limiterTest.coerceIn(0,3)]
+                    val testName = arrayOf("NORMAL","A ON -8dB","B BYPASS -8dB","C RAW PCM -1dB","D RAW + LR4 -1dB")[limiterTest.coerceIn(0,4)]
                     val detail = String.format(Locale.US,
                         "%s %s | BPM %.2f | FB %d | TONE %d | BANDS %d | MIX %d | DELAY %s REVERB %s\nDRY RMS %.1f / peak %.1f dBFS\nWET RMS %.1f / peak %.1f dBFS\nSUM EST. RMS %.1f / peak %.1f dBFS | >FS %.2f%%\nCORR %.3f | LAT %.2f ms (%d frames)\nTEST FX %s | EMERGENCY ceiling %.2f%%\nLIMITER FX applicato ultimo blocco: min %.1f dB / attivo %.1f%%\nPRE-LIMITER peak %.1f dBFS | REGEN peak %.1f dBFS\nDSP ultimo blocco %.2f ms / budget %.2f ms | UNDERRUN %d | frame delta %d",
                         modeName,divisionName,bpm,feedback,tone,bands,mix,delay,reverb,
@@ -82,7 +82,7 @@ internal class AudioCheck(private val rate: Int) : AutoCloseable {
                     recent.addLast(compact)
                     while (recent.size > 12) recent.removeFirst()
                     report = "AUDIO CHECK — STIMA DRY/WET (non mixer reale)\n" + detail +
-                        (if (limiterTest == 3) "\nRAW TAP FISSO: ${rawTapMs} ms | FB/TONE/BANDS/REVERB esclusi dal ritorno" else "") +
+                        (if (limiterTest >= 3) "\nRAW TAP FISSO: ${rawTapMs} ms | FB/TONE/REVERB esclusi | BANDS ${if (limiterTest == 4) "LR4 attive" else "escluse"} | safety=clamp PCM" else "") +
                         "\nINTERFERENZA PER BANDA:\n" + spectral + "\n\nUltimi 12 snapshot:\n" + recent.joinToString("\n")
                 } finally { busy.set(false) }
             }

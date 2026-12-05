@@ -15,19 +15,19 @@ internal class StereoFxProcessor(private val sampleRate: Int, private val blockF
     private var rawKey = -1
     private var rawWasActive = false
     private var rawPeak = 0f
-    fun rawTapMs() = if (testMode == 3 && rawWasActive) (rawCheck?.tapFrames ?: 0)*1000f/sampleRate else 0f
+    fun rawTapMs() = if (testMode >= 3 && rawWasActive) (rawCheck?.tapFrames ?: 0)*1000f/sampleRate else 0f
     fun requestDelayReset() { reset.set(true) }
     fun setLimiterTestMode(mode: Int) {
-        testMode = mode.coerceIn(0,3)
-        val internalMode = if (testMode == 3) 0 else testMode
+        testMode = mode.coerceIn(0,4)
+        val internalMode = if (testMode >= 3) 0 else testMode
         left.setLimiterTestMode(internalMode); right.setLimiterTestMode(internalMode)
     }
-    fun observedSafetyFraction(count: Int) = if (testMode == 3) 0f else (left.observedSafetySamples + right.observedSafetySamples) / (2f * count.coerceAtLeast(1))
+    fun observedSafetyFraction(count: Int) = if (testMode >= 3) (rawCheck?.safetySamples ?: 0)/(2f*count.coerceAtLeast(1)) else (left.observedSafetySamples + right.observedSafetySamples) / (2f * count.coerceAtLeast(1))
     fun beginAudioCheck(enabled: Boolean) { left.beginAudioCheck(enabled); right.beginAudioCheck(enabled) }
-    fun observedMinGain() = if (testMode == 3) 1f else minOf(left.observedMinGain, right.observedMinGain)
-    fun observedFraction(count: Int) = if (testMode == 3) 0f else (left.observedLimited + right.observedLimited) / (2f * count.coerceAtLeast(1))
-    fun observedPrePeak() = if (testMode == 3) rawPeak else maxOf(left.observedPrePeak, right.observedPrePeak)
-    fun observedRegenPeak() = if (testMode == 3) 0f else maxOf(left.observedRegenPeak, right.observedRegenPeak)
+    fun observedMinGain() = if (testMode >= 3) 1f else minOf(left.observedMinGain, right.observedMinGain)
+    fun observedFraction(count: Int) = if (testMode >= 3) 0f else (left.observedLimited + right.observedLimited) / (2f * count.coerceAtLeast(1))
+    fun observedPrePeak() = if (testMode >= 3) rawPeak else maxOf(left.observedPrePeak, right.observedPrePeak)
+    fun observedRegenPeak() = if (testMode >= 3) 0f else maxOf(left.observedRegenPeak, right.observedRegenPeak)
     fun getFxPhaseDelayMs(): Float = left.getFxPhaseDelayMs()
     companion object {
         private val RAW_BEATS = floatArrayOf(1f/16f,1f/8f,1f/4f,1f/2f,3f/4f,1f,2f,4f,8f,16f)
@@ -83,7 +83,7 @@ internal class StereoFxProcessor(private val sampleRate: Int, private val blockF
         right.process(r, wr, count, mixPercent, roomSize, hpHz, lpHz, freeze, inputEnabled, fadeMs, delayMixPercent, delayBpm, delayEnabled, delayFadeMs, delayDivision, delayManualTimeMs, delayManualMode, delayMode, delayFeedbackPercent, delayTonePercent, fxLowEnabled, fxMidEnabled, fxHighEnabled, reverbLowEnabled, reverbMidEnabled, reverbHighEnabled, reverbFeedbackPercent, reverbDecayPercent, reverbColorPercent, delaySyncOffsetMs, fxPhaseOffsetMs, reverbBeatPercent)
         // Keep the entire normal engine running: no change to clock, phase,
         // history or feedback. Raw mode replaces only the audible stereo output.
-        if (testMode == 3) {
+        if (testMode >= 3) {
             val raw = rawCheck ?: RawSingleTap(sampleRate).also { rawCheck = it }
             val key = delayDivision.coerceIn(0,9) + (if (delayManualMode) 10 else 0)
             if (!rawWasActive || resetNow || key != rawKey) {
@@ -95,7 +95,8 @@ internal class StereoFxProcessor(private val sampleRate: Int, private val blockF
                 raw.start(kotlin.math.round((period + left.getFxPhaseDelayMs())*sampleRate/1000f).toInt())
                 rawKey = key
             }
-            rawPeak = raw.process(input, output, count, delayEnabled, delayMixPercent)
+            rawPeak = raw.process(input, output, count, delayEnabled, delayMixPercent,
+                testMode == 4, fxLowEnabled, fxMidEnabled, fxHighEnabled)
             rawWasActive = delayEnabled
         } else {
             rawWasActive = false
@@ -112,16 +113,22 @@ internal class StereoFxProcessor(private val sampleRate: Int, private val blockF
 internal class RawSingleTap(private val rate: Int) {
     private val capacity = rate*34
     private val history = ShortArray(capacity*2)
+    private val filters = Array(2) { RawBandSelector(rate) }
+    var safetySamples = 0
+        private set
     private var cursor = 0
     private var valid = 0
     var tapFrames = 1
         private set
     fun start(frames: Int) {
+        filters.forEach { it.clear() }
         tapFrames = frames.coerceIn(1,capacity-1)
         cursor = 0
         valid = 0
     }
-    fun process(input: ShortArray, output: ShortArray, frames: Int, enabled: Boolean, mix: Int): Float {
+    fun process(input: ShortArray, output: ShortArray, frames: Int, enabled: Boolean, mix: Int,
+                selectBands: Boolean = false, low: Boolean = true, mid: Boolean = true, high: Boolean = true): Float {
+        safetySamples = 0
         if (!enabled) {
             valid=0
             cursor=0
@@ -135,7 +142,13 @@ internal class RawSingleTap(private val rate: Int) {
             val read=((cursor-tapFrames+capacity)%capacity)*2
             for(ch in 0..1) {
                 val sample=if(valid>=tapFrames) history[read+ch].toInt() else 0
-                val value=(sample*gain).toInt()
+                // The exact same crossover as production, on the fixed tap.
+                // Keep state warm in RAW mode so C/D share the same history.
+                val filtered = filters[ch].tick(sample/32768f,low,mid,high)
+                val unbounded = if (selectBands && !(low && mid && high))
+                    (filtered*32768f*gain).toInt() else (sample*gain).toInt()
+                if (unbounded < -32768 || unbounded > 32767) safetySamples++
+                val value = unbounded.coerceIn(-32768,32767)
                 history[write+ch]=input[i*2+ch]
                 output[i*2+ch]=value.toShort()
                 peak=maxOf(peak,kotlin.math.abs(value)/32768f)
@@ -144,5 +157,29 @@ internal class RawSingleTap(private val rate: Int) {
             if(valid<capacity) valid++
         }
         return peak
+    }
+}
+
+
+/** Reuses the production LR4 stages and 6 ms band smoothing. Fixed read tap
+ * permits the crossover to run after the ring, without additional buffering.
+ * With settled selections this is equivalent to filtering before a fixed delay. */
+internal class RawBandSelector(rate: Int) {
+    private val first = SchroederReverb.LinkwitzRileySplit(rate,250f)
+    private val second = SchroederReverb.LinkwitzRileySplit(rate,2500f)
+    private val alpha = (1.0-kotlin.math.exp(-1.0/(rate*0.006))).toFloat()
+    private var l=1f
+    private var m=1f
+    private var h=1f
+    fun clear() { first.clear(); second.clear(); l=1f;m=1f;h=1f }
+    fun tick(x:Float, low:Boolean, mid:Boolean, high:Boolean):Float {
+        val lo=first.processLow(x)
+        val upper=first.processHigh(x)
+        val mi=second.processLow(upper)
+        val hi=second.processHigh(upper)
+        l+=((if(low)1f else 0f)-l)*alpha
+        m+=((if(mid)1f else 0f)-m)*alpha
+        h+=((if(high)1f else 0f)-h)*alpha
+        return if(low&&mid&&high)x else lo*l+mi*m+hi*h
     }
 }
