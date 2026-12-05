@@ -11,18 +11,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - version: '1404'
-            sha: 12e5cd902f05b2001890d0287c51e886ac41a514
-          - version: '1496'
-            sha: 5241a00e9b298af9e2fcdc4511955823329d4382
-          - version: '1500'
-            sha: f04e3f59c89181909ab2d0cfd3d21e76c6f5ffb7
-          - version: '1501'
-            sha: 1356d60e4f60e8f1c0cd7de0066c3b7a7f75f8d9
-          - version: '1504source'
-            sha: 34afabf4612c382134fffbbacf495ddb11c46bad
           - version: '1567'
             sha: b746782fc6b6ea81f4c8077712babd19739845b6
+            variant: baseline
+          - version: '1567'
+            sha: b746782fc6b6ea81f4c8077712babd19739845b6
+            variant: audible-only
     steps:
       - uses: actions/checkout@v4
         with:
@@ -35,6 +29,7 @@ jobs:
         env:
           REF: ${{ matrix.sha }}
           VERSION: ${{ matrix.version }}
+          VARIANT: ${{ matrix.variant }}
         run: |
           set -euo pipefail
           mkdir -p /tmp/dsp-measure
@@ -50,9 +45,12 @@ jobs:
             cp tests/diagnostic/Adapter1404.kt /tmp/dsp-measure/Adapter.kt
           fi
           cp tests/diagnostic/ProductionMeasurements.kt /tmp/dsp-measure/
+          if [ "$VARIANT" = audible-only ]; then
+            cp tests/diagnostic/AudibleHistoryOnly.txt /tmp/dsp-measure/SchroederReverb.kt
+          fi
           kotlinc /tmp/dsp-measure/*.kt -include-runtime -d /tmp/dsp-measure.jar
-          java -Xmx1g -jar /tmp/dsp-measure.jar | tee "measurements-$VERSION.csv"
+          java -Xmx1g -jar /tmp/dsp-measure.jar | tee "measurements-$VARIANT.csv"
       - uses: actions/upload-artifact@v4
         with:
-          name: measurements-${{ matrix.version }}
-          path: measurements-${{ matrix.version }}.csv
+          name: measurements-${{ matrix.variant }}
+          path: measurements-${{ matrix.variant }}.csv
