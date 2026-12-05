@@ -1211,3 +1211,16 @@ internal class SchroederReverb(private val sampleRate: Int, private val legacySp
         }
     }
 }
+
+/** Per-frame coordinates from the real production phase scheduler. */
+internal class RawTapTrace(frames:Int) {
+    val old=FloatArray(frames)
+    val next=FloatArray(frames)
+    val blend=FloatArray(frames)
+    var lastTap=0f
+    fun handoffs(count:Int):Int {
+        var n=0
+        for(i in 0 until count) if(blend[i]>0f && blend[i]<1f && old[i]!=next[i]) n++
+        return n
+    }
+}
