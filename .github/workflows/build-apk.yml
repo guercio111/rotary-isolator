@@ -1,257 +1,48 @@
-# Tablet stable APK rebuild trigger
-# Build includes the free-layout host and independent layout profile classes.
-name: Build Rotary Isolator APK
-# Experimental FREQUALIZER TEST build; portrait EQ dial consistency and side-mounted COMP/LOUDNESS switches.
-
+name: FREQUALIZER diagnostic measurements only
 on:
   push:
   workflow_dispatch:
-
 permissions:
   contents: read
-
 jobs:
-  build:
+  compare:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - version: 1404
+            sha: 12e5cd902f05b2001890d0287c51e886ac41a514
+          - version: 1567
+            sha: b746782fc6b6ea81f4c8077712babd19739845b6
+          - version: 1568
+            sha: 24949095d2c8f2cb2e7ed69d8ab40e5527441bb0
     steps:
       - uses: actions/checkout@v4
-
+        with:
+          fetch-depth: 0
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
-
-      - name: Configure Android SDK
+      - name: Extract exact production DSP and run measurements
+        env:
+          REF: ${{ matrix.sha }}
+          VERSION: ${{ matrix.version }}
         run: |
-          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
-          SDKMANAGER=$(find "$SDK_ROOT/cmdline-tools" -type f -name sdkmanager | head -n 1)
-          yes | "$SDKMANAGER" --licenses || true
-          "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0"
-
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.9'
-
-      - name: Extract project
-        run: unzip RotaryIsolator-build-package.zip -d extracted
-
-      - name: Set DESIGNER FREQUALIZER build label
-        run: |
-          python3 - <<'PY'
-          from pathlib import Path
-          import os
-          import re
-          build_number = os.environ.get("GITHUB_RUN_NUMBER", "DEV")
-          label = f"DESIGNER FREQUALIZER {build_number}"
-          manifests = list(Path("extracted").rglob("AndroidManifest.xml"))
-          if not manifests:
-              raise SystemExit("AndroidManifest.xml not found")
-          for p in manifests:
-              s = p.read_text()
-              s, n = re.subn(r'android:label="[^"]+"', f'android:label="{label}"', s, count=1)
-              if n:
-                  p.write_text(s)
-                  print(f"Updated app label to {label} in {p}")
-                  break
-          else:
-              raise SystemExit("android:label not found in manifest")
-          PY
-
-      - name: Generate EQ launcher icon
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y python3-pil
-          /usr/bin/python3 .github/scripts/generate_app_icon.py extracted/RotaryIsolator
-
-      - name: Use tablet layout with shared V10-inspired effects engine
-        run: |
-          cp RotaryIsolator/app/src/main/java/com/example/rotaryisolator/MainActivity.kt extracted/RotaryIsolator/app/src/main/java/com/example/rotaryisolator/MainActivity.kt
-          cp RotaryIsolator/app/src/main/java/com/example/rotaryisolator/UiLayoutProfiles.kt extracted/RotaryIsolator/app/src/main/java/com/example/rotaryisolator/UiLayoutProfiles.kt
-          cp RotaryIsolator/app/src/main/java/com/example/rotaryisolator/FreeLayoutHost.kt extracted/RotaryIsolator/app/src/main/java/com/example/rotaryisolator/FreeLayoutHost.kt
-          cp RotaryIsolator/app/src/main/java/com/example/rotaryisolator/SchroederReverb.kt extracted/RotaryIsolator/app/src/main/java/com/example/rotaryisolator/SchroederReverb.kt
-          cp RotaryIsolator/app/src/main/java/com/example/rotaryisolator/StereoFxProcessor.kt extracted/RotaryIsolator/app/src/main/java/com/example/rotaryisolator/StereoFxProcessor.kt
-          cp RotaryIsolator/app/src/main/java/com/example/rotaryisolator/AudioCheck.kt extracted/RotaryIsolator/app/src/main/java/com/example/rotaryisolator/AudioCheck.kt
-          cmp RotaryIsolator/app/src/main/java/com/example/rotaryisolator/AudioCheck.kt extracted/RotaryIsolator/app/src/main/java/com/example/rotaryisolator/AudioCheck.kt
-          cp RotaryIsolator/app/src/main/java/com/example/rotaryisolator/AudioCaptureForegroundService.kt extracted/RotaryIsolator/app/src/main/java/com/example/rotaryisolator/AudioCaptureForegroundService.kt
-          cp RotaryIsolator/app/src/main/java/com/example/rotaryisolator/BeatEngine.java extracted/RotaryIsolator/app/src/main/java/com/example/rotaryisolator/BeatEngine.java
-          cp RotaryIsolator/app/src/main/java/com/example/rotaryisolator/FrameLatencyEstimator.java extracted/RotaryIsolator/app/src/main/java/com/example/rotaryisolator/FrameLatencyEstimator.java
-          cp RotaryIsolator/app/src/main/java/com/example/rotaryisolator/StartupLatencyConfirmation.java extracted/RotaryIsolator/app/src/main/java/com/example/rotaryisolator/StartupLatencyConfirmation.java
-          cp RotaryIsolator/app/src/main/java/com/example/rotaryisolator/FxPhaseTrim.java extracted/RotaryIsolator/app/src/main/java/com/example/rotaryisolator/FxPhaseTrim.java
-          mkdir -p extracted/RotaryIsolator/app/src/main/assets
-          cp DESIGNER_DEFAULT_LAYOUT.json extracted/RotaryIsolator/app/src/main/assets/frequalizer-default-tablet-layout.json
-
-      - name: Configure internal audio capture and preserve popup through rotation
-        run: |
-          python3 - <<'PY'
-          from pathlib import Path
-          import re
-          app = Path("extracted/RotaryIsolator/app")
-          manifest = app / "src/main/AndroidManifest.xml"
-          xml = manifest.read_text()
-          nl = chr(10)
-          permissions = [
-              '    <uses-permission android:name="android.permission.RECORD_AUDIO" />',
-              '    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />',
-              '    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />',
-          ]
-          for permission in permissions:
-              name = permission.split('"')[1]
-              if name not in xml:
-                  xml = xml.replace("<application", permission + nl + "    <application", 1)
-          service = '''        <service
-              android:name=".AudioCaptureForegroundService"
-              android:exported="false"
-              android:stopWithTask="false"
-              android:foregroundServiceType="mediaProjection" />
-          '''
-          if "AudioCaptureForegroundService" not in xml:
-              xml = xml.replace("</application>", service + nl + "    </application>", 1)
-          required = "orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|density"
-          tags = list(re.finditer(r'<activity[^>]*>', xml))
-          match = next((m for m in tags if "MainActivity" in m.group(0)), None)
-          if match is None:
-              raise SystemExit("MainActivity declaration not found in manifest")
-          tag = match.group(0)
-          if "android:configChanges=" in tag:
-              tag = re.sub(r'android:configChanges="([^"]*)"', lambda m: 'android:configChanges="' + "|".join(dict.fromkeys((m.group(1) + "|" + required).split("|"))) + '"', tag, count=1)
-          else:
-              closing = "/>" if tag.rstrip().endswith("/>") else ">"
-              body = tag.rstrip()[:-2].rstrip() if closing == "/>" else tag.rstrip()[:-1].rstrip()
-              tag = body + ' android:configChanges="' + required + '"' + closing
-          xml = xml[:match.start()] + tag + xml[match.end():]
-          import xml.etree.ElementTree as ET
-          ET.fromstring(xml)
-          manifest.write_text(xml)
-          PY
-
-      - name: Set Java compatibility and unique standalone package ID
-        run: |
-          python3 - <<'PY'
-          from pathlib import Path
-          import re
-          p = Path("extracted/RotaryIsolator/app/build.gradle")
-          if not p.exists():
-              p = Path("extracted/RotaryIsolator/app/build.gradle.kts")
-          s = p.read_text()
-          is_kts = p.name.endswith(".kts")
-          if is_kts:
-              block = "    compileOptions {\n        sourceCompatibility = JavaVersion.VERSION_17\n        targetCompatibility = JavaVersion.VERSION_17\n    }\n"
-              app_id_line = '        applicationId = "com.example.rotaryisolator.layoutdraft"\n'
-              s = re.sub(r'(?m)^\s*applicationIdSuffix\s*=.*\n', '', s)
-              s = re.sub(r'(?m)^\s*applicationId\s*=.*\n', '', s)
-          else:
-              block = "    compileOptions {\n        sourceCompatibility JavaVersion.VERSION_17\n        targetCompatibility JavaVersion.VERSION_17\n    }\n"
-              app_id_line = '        applicationId "com.example.rotaryisolator.layoutdraft"\n'
-              s = re.sub(r'(?m)^\s*applicationIdSuffix\s+.*\n', '', s)
-              s = re.sub(r'(?m)^\s*applicationId\s+.*\n', '', s)
-          if "defaultConfig {" not in s:
-              raise SystemExit("defaultConfig block not found")
-          s = re.sub(r'defaultConfig\s*\{', lambda m: m.group(0) + "\n" + app_id_line.rstrip("\n"), s, count=1)
-          if "android {" not in s:
-              raise SystemExit("android block not found")
-          if "sourceCompatibility" not in s:
-              s = s.replace("android {", "android {\n" + block, 1)
-          p.write_text(s)
-          print("Configured unique applicationId: com.example.rotaryisolator.layoutdraft")
-          PY
-      # Gate the experimental APK on the corresponding-frame latency tests.
-      - name: Verify phase fader layout identity
-        run: |
-          python3 - <<'PY'
-          import json, re
-          from pathlib import Path
-          source = Path("RotaryIsolator/app/src/main/java/com/example/rotaryisolator/MainActivity.kt").read_text()
-          match = re.search(r'phaseJogSeek = PhaseMarkerSeekBar\(\)\.apply \{.*?contentDescription = "([^"]+)"', source, re.S)
-          assert match, "Phase fader description missing"
-          expected = "Allineamento fase: riferimento MASTER verde e riferimento FX giallo"
-          assert match.group(1) == expected, "Phase fader identity changed"
-          key = "element_desc_" + re.sub(r"[^a-z0-9]+", "_", expected.lower()).strip("_")
-          profiles = json.loads(Path("DESIGNER_DEFAULT_LAYOUT.json").read_text())["profiles"]
-          for profile in ("tablet_landscape", "tablet_portrait"):
-              assert key in profiles[profile], "Missing saved fader coordinates: " + profile
-          print("PASS: original phase fader identity and both tablet placements")
-          PY
-
-      - name: Test frame latency math
-        run: |
-          mkdir -p /tmp/frequalizer-latency-tests
-          javac -d /tmp/frequalizer-latency-tests RotaryIsolator/app/src/main/java/com/example/rotaryisolator/FrameLatencyEstimator.java tests/FrameLatencyEstimatorTest.java
-          java -cp /tmp/frequalizer-latency-tests com.example.rotaryisolator.FrameLatencyEstimatorTest
-          javac -d /tmp/frequalizer-latency-tests RotaryIsolator/app/src/main/java/com/example/rotaryisolator/FxPhaseTrim.java tests/FxPhaseTrimTest.java
-          java -cp /tmp/frequalizer-latency-tests com.example.rotaryisolator.FxPhaseTrimTest
-          javac -cp /tmp/frequalizer-latency-tests -d /tmp/frequalizer-latency-tests tests/CausalBeatTest.java
-          java -cp /tmp/frequalizer-latency-tests com.example.rotaryisolator.CausalBeatTest
-          javac -cp /tmp/frequalizer-latency-tests -d /tmp/frequalizer-latency-tests RotaryIsolator/app/src/main/java/com/example/rotaryisolator/BeatEngine.java tests/LegacyAcquisitionTest.java
-          java -cp /tmp/frequalizer-latency-tests com.example.rotaryisolator.LegacyAcquisitionTest
-          javac -cp /tmp/frequalizer-latency-tests -d /tmp/frequalizer-latency-tests RotaryIsolator/app/src/main/java/com/example/rotaryisolator/StartupLatencyConfirmation.java tests/StartupLatencyConfirmationTest.java
-          java -cp /tmp/frequalizer-latency-tests com.example.rotaryisolator.StartupLatencyConfirmationTest
-
-      - name: Measure real DSP impulse response
-        run: |
-          kotlinc -classpath /tmp/frequalizer-latency-tests RotaryIsolator/app/src/main/java/com/example/rotaryisolator/SchroederReverb.kt tests/DspImpulseTest.kt -include-runtime -d /tmp/frequalizer-dsp-test.jar
-          java -Xmx1g -cp /tmp/frequalizer-dsp-test.jar:/tmp/frequalizer-latency-tests com.example.rotaryisolator.DspImpulseTestKt
-          kotlinc RotaryIsolator/app/src/main/java/com/example/rotaryisolator/SchroederReverb.kt tests/StationaryTapTest.kt -include-runtime -d /tmp/frequalizer-stationary-test.jar
-          java -Xmx1g -jar /tmp/frequalizer-stationary-test.jar
-          kotlinc RotaryIsolator/app/src/main/java/com/example/rotaryisolator/SchroederReverb.kt tests/DelayHistoryIsolationTest.kt -include-runtime -d /tmp/frequalizer-history-test.jar
-          java -Xmx1g -jar /tmp/frequalizer-history-test.jar
-          kotlinc RotaryIsolator/app/src/main/java/com/example/rotaryisolator/SchroederReverb.kt tests/HighFeedbackTailTest.kt -include-runtime -d /tmp/frequalizer-tail-test.jar
-          java -Xmx1g -jar /tmp/frequalizer-tail-test.jar
-          kotlinc RotaryIsolator/app/src/main/java/com/example/rotaryisolator/SchroederReverb.kt tests/CleanRegenerationTest.kt -include-runtime -d /tmp/frequalizer-clean-regeneration.jar
-          java -Xmx1g -jar /tmp/frequalizer-clean-regeneration.jar
-          kotlinc RotaryIsolator/app/src/main/java/com/example/rotaryisolator/SchroederReverb.kt tests/Baseline1508Processor.kt tests/PresenceCutTest.kt -include-runtime -d /tmp/frequalizer-presence-test.jar
-          java -Xmx1g -jar /tmp/frequalizer-presence-test.jar
-          kotlinc RotaryIsolator/app/src/main/java/com/example/rotaryisolator/SchroederReverb.kt tests/Baseline1509Processor.kt tests/ProgressiveFeedbackTest.kt -include-runtime -d /tmp/frequalizer-progressive-feedback.jar
-          java -Xmx1g -jar /tmp/frequalizer-progressive-feedback.jar
-          kotlinc RotaryIsolator/app/src/main/java/com/example/rotaryisolator/SchroederReverb.kt tests/InstantEffectSwitchTest.kt -include-runtime -d /tmp/frequalizer-instant-mode.jar
-          java -Xmx1g -jar /tmp/frequalizer-instant-mode.jar
-          kotlinc RotaryIsolator/app/src/main/java/com/example/rotaryisolator/SchroederReverb.kt tests/Baseline1513Processor.kt tests/SingleFeedbackTapTest.kt -include-runtime -d /tmp/frequalizer-single-loop.jar
-          java -Xmx1g -jar /tmp/frequalizer-single-loop.jar
-          kotlinc RotaryIsolator/app/src/main/java/com/example/rotaryisolator/SchroederReverb.kt tests/LongBeatAndCombDiagnostic.kt -include-runtime -d /tmp/frequalizer-long-comb.jar
-          java -Xmx1g -jar /tmp/frequalizer-long-comb.jar
-
-      - name: Test full-band SEND and independent TONE
-        run: |
-          kotlinc RotaryIsolator/app/src/main/java/com/example/rotaryisolator/SchroederReverb.kt tests/SendToneTest.kt -include-runtime -d /tmp/frequalizer-send-tone.jar
-          java -Xmx1g -jar /tmp/frequalizer-send-tone.jar
-
-      - name: Verify restored 1501 limiter in production SEND
-        run: |
-          kotlinc RotaryIsolator/app/src/main/java/com/example/rotaryisolator/SchroederReverb.kt tests/RestoredLimiterTest.kt -include-runtime -d /tmp/frequalizer-restored-limiter.jar
-          java -Xmx1g -jar /tmp/frequalizer-restored-limiter.jar
-
-      - name: Verify independent stereo processing and frame accounting
-        run: |
-          kotlinc RotaryIsolator/app/src/main/java/com/example/rotaryisolator/SchroederReverb.kt RotaryIsolator/app/src/main/java/com/example/rotaryisolator/StereoFxProcessor.kt tests/StereoFxProcessorTest.kt -include-runtime -d /tmp/stereo-processor.jar
-          java -Xmx1g -jar /tmp/stereo-processor.jar
-
-      - name: Verify historical selectable send only
-        run: |
-          kotlinc RotaryIsolator/app/src/main/java/com/example/rotaryisolator/SchroederReverb.kt RotaryIsolator/app/src/main/java/com/example/rotaryisolator/StereoFxProcessor.kt tests/HistoricalSelectableSendTest.kt -include-runtime -d /tmp/historical-selectable-send.jar
-          java -Xmx1g -jar /tmp/historical-selectable-send.jar
-
-      - name: Verify restored 1506 audio with current phase path
-        run: |
-          kotlinc RotaryIsolator/app/src/main/java/com/example/rotaryisolator/SchroederReverb.kt RotaryIsolator/app/src/main/java/com/example/rotaryisolator/StereoFxProcessor.kt tests/Restored1506AudioTest.kt -include-runtime -d /tmp/restored1506.jar
-          java -Xmx1g -jar /tmp/restored1506.jar
-
-      - name: Test passive Audio Check and PCM identity
-        run: |
-          kotlinc RotaryIsolator/app/src/main/java/com/example/rotaryisolator/AudioCheck.kt RotaryIsolator/app/src/main/java/com/example/rotaryisolator/SchroederReverb.kt RotaryIsolator/app/src/main/java/com/example/rotaryisolator/StereoFxProcessor.kt tests/AudioCheckTest.kt -include-runtime -d /tmp/audio-check.jar
-          java -Xmx1g -jar /tmp/audio-check.jar
-
-      - name: Build APK
-        run: |
-          cd extracted/RotaryIsolator
-          gradle --no-daemon assembleDebug
-
-      - name: Verify standalone package identity
-        run: |
-          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
-          APK="extracted/RotaryIsolator/app/build/outputs/apk/debug/app-debug.apk"
-          "${SDK_ROOT}/build-tools/35.0.0/aapt" dump badging "$APK" | grep -F "package: name='com.example.rotaryisolator.layoutdraft'"
-          sha256sum "$APK"
-
+          set -euo pipefail
+          mkdir -p /tmp/dsp-measure
+          P=RotaryIsolator/app/src/main/java/com/example/rotaryisolator
+          git cat-file -e "$REF^{commit}" || git fetch origin "$REF"
+          git show "$REF:$P/SchroederReverb.kt" > /tmp/dsp-measure/SchroederReverb.kt
+          if [ "$VERSION" != 1404 ]; then
+            git show "$REF:$P/StereoFxProcessor.kt" > /tmp/dsp-measure/StereoFxProcessor.kt
+          fi
+          cp "tests/diagnostic/Adapter$VERSION.kt" /tmp/dsp-measure/Adapter.kt
+          cp tests/diagnostic/ProductionMeasurements.kt /tmp/dsp-measure/
+          kotlinc /tmp/dsp-measure/*.kt -include-runtime -d /tmp/dsp-measure.jar
+          java -Xmx1g -jar /tmp/dsp-measure.jar | tee "measurements-$VERSION.csv"
       - uses: actions/upload-artifact@v4
         with:
-          name: DESIGNER-FREQUALIZER-build${{ github.run_number }}
-          path: extracted/RotaryIsolator/app/build/outputs/apk/debug/app-debug.apk
+          name: measurements-${{ matrix.version }}
+          path: measurements-${{ matrix.version }}.csv
