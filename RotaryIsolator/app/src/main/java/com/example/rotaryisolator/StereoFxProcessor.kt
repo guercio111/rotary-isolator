@@ -17,12 +17,13 @@ internal class StereoFxProcessor(private val sampleRate: Int, private val blockF
     private var rawPeak = 0f
     private val rawTrace = RawTapTrace(blockFrames)
     private var previousRawMode = 0
+    fun rawReadStats(): String = if (testMode >= 5 && rawWasActive) rawCheck?.readStats() ?: "n/d" else "n/d"
     fun rawHandoffFraction(count: Int) = if (testMode >= 5 && rawWasActive && count > 0) rawTrace.handoffs(count).toFloat()/count else 0f
     fun rawTapMs() = if (testMode >= 5 && rawWasActive) rawTrace.lastTap*1000f/sampleRate
         else if (testMode >= 3 && rawWasActive) (rawCheck?.tapFrames ?: 0)*1000f/sampleRate else 0f
     fun requestDelayReset() { reset.set(true) }
     fun setLimiterTestMode(mode: Int) {
-        testMode = mode.coerceIn(0,6)
+        testMode = mode.coerceIn(0,7)
         val internalMode = if (testMode >= 3) 0 else testMode
         left.setLimiterTestMode(internalMode); right.setLimiterTestMode(internalMode)
     }
@@ -101,9 +102,10 @@ internal class StereoFxProcessor(private val sampleRate: Int, private val blockF
                 rawKey = key
             }
             if (testMode >= 5 && count > 0) rawTrace.lastTap = rawTrace.next[count-1]
+            if (previousRawMode != testMode) raw.resetReadStats()
             rawPeak = raw.process(input, output, count, delayEnabled, delayMixPercent,
                 testMode >= 4, fxLowEnabled, fxMidEnabled, fxHighEnabled,
-                if (testMode >= 5) rawTrace else null, testMode == 6)
+                if (testMode >= 5) rawTrace else null, testMode >= 6, testMode == 7)
             previousRawMode = testMode
             rawWasActive = delayEnabled
         } else {
@@ -126,9 +128,28 @@ internal class RawSingleTap(private val rate: Int) {
         private set
     private var cursor = 0
     private var valid = 0
+    // Actual selected coordinate, rounded to the nearest sample for counting.
+    // Report cumulative rates since mode entry/reset, not a sparse snapshot.
+    private var previousAge = -1
+    private var measuredFrames = 0L
+    private var changedFrames = 0L
+    private var handoffFrames = 0L
+    private var largestJump = 0
+    fun resetReadStats() {
+        previousAge=-1; measuredFrames=0L; changedFrames=0L
+        handoffFrames=0L; largestJump=0
+    }
+    fun readStats(): String {
+        if(measuredFrames==0L) return "n/d"
+        val seconds=measuredFrames.toDouble()/rate
+        return java.lang.String.format(java.util.Locale.US,
+            "%.2f s | cambi campione/s %.2f | salti max %d campioni | handoff %.3f%%",
+            seconds,changedFrames/seconds,largestJump,100.0*handoffFrames/measuredFrames)
+    }
     var tapFrames = 1
         private set
     fun start(frames: Int) {
+        resetReadStats()
         filters.forEach { it.clear() }
         tapFrames = frames.coerceIn(1,capacity-1)
         cursor = 0
@@ -147,7 +168,7 @@ internal class RawSingleTap(private val rate: Int) {
     }
     fun process(input: ShortArray, output: ShortArray, frames: Int, enabled: Boolean, mix: Int,
                 selectBands: Boolean = false, low: Boolean = true, mid: Boolean = true, high: Boolean = true,
-                trace: RawTapTrace? = null, singleTap: Boolean = false): Float {
+                trace: RawTapTrace? = null, singleTap: Boolean = false, integerTap: Boolean = false): Float {
         safetySamples = 0
         if (!enabled) {
             valid=0
@@ -167,11 +188,25 @@ internal class RawSingleTap(private val rate: Int) {
             val separatedHandoff = singleTap && trace != null &&
                 trace.old[i] != trace.next[i] && trace.blend[i] > 0f && trace.blend[i] < 1f
             val handoffGain = if(separatedHandoff) kotlin.math.abs(1f-2f*trace!!.blend[i]) else 1f
+            val age = if(trace != null) {
+                val selected = if(trace.blend[i]<0.5f) trace.old[i] else trace.next[i]
+                kotlin.math.round(selected).toInt().coerceIn(1,capacity-2)
+            } else tapFrames
+            if(trace != null && singleTap) {
+                if(previousAge>=0 && age!=previousAge) {
+                    changedFrames++
+                    largestJump=maxOf(largestJump,kotlin.math.abs(age-previousAge))
+                }
+                previousAge=age
+                measuredFrames++
+                if(separatedHandoff) handoffFrames++
+            }
             for(ch in 0..1) {
                 val sample=if(valid>=tapFrames) history[read+ch].toInt() else 0
                 val dynamicSample = if (trace != null) {
                     val blend=trace.blend[i]
-                    if(singleTap) readFractional(if(blend<0.5f) trace.old[i] else trace.next[i],ch)
+                    if(integerTap && singleTap) readFrame(age,ch)
+                    else if(singleTap) readFractional(if(blend<0.5f) trace.old[i] else trace.next[i],ch)
                     else if(blend>=1f) readFractional(trace.next[i],ch)
                     else if(blend<=0f) readFractional(trace.old[i],ch)
                     else readFractional(trace.old[i],ch)*(1f-blend)+readFractional(trace.next[i],ch)*blend
