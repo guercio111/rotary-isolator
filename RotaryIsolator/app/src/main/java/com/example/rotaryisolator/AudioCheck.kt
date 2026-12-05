@@ -32,10 +32,10 @@ internal class AudioCheck(private val rate: Int) : AutoCloseable {
     fun offer(input: ShortArray, output: ShortArray, count: Int, latencyMs: Float,
               division: Int, mode: Int, bpm: Float, feedback: Int, tone: Int,
               bands: Int, mix: Int, delay: Boolean, reverb: Boolean,
-              limiterMin: Float, limiterFraction: Float, prePeak: Float, regenPeak: Float,
+              limiterMin: Float, limiterFraction: Float, limiterTest: Int, safetyFraction: Float, prePeak: Float, regenPeak: Float,
               dspNs: Long, underruns: Int, framesIn: Long, framesOut: Long) {
         if (closed) return
-        val key = "$division/$mode/$feedback/$tone/$bands/$mix/$delay/$reverb"
+        val key = "$division/$mode/$feedback/$tone/$bands/$mix/$delay/$reverb/$limiterTest"
         if (key != previousKey) {
             resetHistory()
             previousKey = key
@@ -66,18 +66,19 @@ internal class AudioCheck(private val rate: Int) : AutoCloseable {
                     val result = analyzer.measure(dry,wet)
                     val divisionName = arrayOf("1/16","1/8","1/4","1/2","3/4","1","2","4","8","16")[division.coerceIn(0,9)]
                     val modeName = arrayOf("SHORT","LONG","DUB")[mode.coerceIn(0,2)]
+                    val testName = arrayOf("NORMAL","A ON -8dB","B BYPASS -8dB")[limiterTest.coerceIn(0,2)]
                     val detail = String.format(Locale.US,
-                        "%s %s | BPM %.2f | FB %d | TONE %d | BANDS %d | MIX %d | DELAY %s REVERB %s\nDRY RMS %.1f / peak %.1f dBFS\nWET RMS %.1f / peak %.1f dBFS\nSUM EST. RMS %.1f / peak %.1f dBFS | >FS %.2f%%\nCORR %.3f | LAT %.2f ms (%d frames)\nLIMITER FX ultimo blocco: min %.1f dB / attivo %.1f%%\nPRE-LIMITER peak %.1f dBFS | REGEN peak %.1f dBFS\nDSP ultimo blocco %.2f ms / budget %.2f ms | UNDERRUN %d | frame delta %d",
+                        "%s %s | BPM %.2f | FB %d | TONE %d | BANDS %d | MIX %d | DELAY %s REVERB %s\nDRY RMS %.1f / peak %.1f dBFS\nWET RMS %.1f / peak %.1f dBFS\nSUM EST. RMS %.1f / peak %.1f dBFS | >FS %.2f%%\nCORR %.3f | LAT %.2f ms (%d frames)\nTEST FX %s | EMERGENCY ceiling %.2f%%\nLIMITER FX applicato ultimo blocco: min %.1f dB / attivo %.1f%%\nPRE-LIMITER peak %.1f dBFS | REGEN peak %.1f dBFS\nDSP ultimo blocco %.2f ms / budget %.2f ms | UNDERRUN %d | frame delta %d",
                         modeName,divisionName,bpm,feedback,tone,bands,mix,delay,reverb,
                         result.dryRms,result.dryPeak,result.wetRms,result.wetPeak,
                         result.sumRms,result.sumPeak,result.over*100,result.correlation,latencyMs,lag,
-                        db(limiterMin.toDouble()),limiterFraction*100,db(prePeak.toDouble()),db(regenPeak.toDouble()),
+                        testName,safetyFraction*100,db(limiterMin.toDouble()),limiterFraction*100,db(prePeak.toDouble()),db(regenPeak.toDouble()),
                         dspNs/1e6,count*1000.0/rate,underruns,framesIn-framesOut)
                     val bandNames = arrayOf("250-500","500-1k","1-2k","2-3k","3-5k","5-10k")
                     val spectral = bandNames.indices.joinToString(" | ") { i ->
                         bandNames[i] + ": " + if (result.bands[i].isFinite()) String.format(Locale.US,"%+.1f dB",result.bands[i]) else "n/d"
                     }
-                    val compact = String.format(Locale.US,"%s %s FB%d corr %.2f sumPk %.1f lim %.1f dB XRUN %d",modeName,divisionName,feedback,result.correlation,result.sumPeak,db(limiterMin.toDouble()),underruns)
+                    val compact = String.format(Locale.US,"%s %s %s FB%d corr %.2f sumPk %.1f lim %.1f dB safety %.1f%% XRUN %d",testName,modeName,divisionName,feedback,result.correlation,result.sumPeak,db(limiterMin.toDouble()),safetyFraction*100,underruns)
                     recent.addLast(compact)
                     while (recent.size > 12) recent.removeFirst()
                     report = "AUDIO CHECK — STIMA DRY/WET (non mixer reale)\n" + detail +

@@ -11,6 +11,8 @@ internal class StereoFxProcessor(sampleRate: Int, private val blockFrames: Int =
     private val wl = ShortArray(blockFrames)
     private val wr = ShortArray(blockFrames)
     fun requestDelayReset() { reset.set(true) }
+    fun setLimiterTestMode(mode: Int) { left.setLimiterTestMode(mode); right.setLimiterTestMode(mode) }
+    fun observedSafetyFraction(count: Int) = (left.observedSafetySamples + right.observedSafetySamples) / (2f * count.coerceAtLeast(1))
     fun beginAudioCheck(enabled: Boolean) { left.beginAudioCheck(enabled); right.beginAudioCheck(enabled) }
     fun observedMinGain() = minOf(left.observedMinGain, right.observedMinGain)
     fun observedFraction(count: Int) = (left.observedLimited + right.observedLimited) / (2f * count.coerceAtLeast(1))

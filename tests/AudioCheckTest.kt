@@ -26,5 +26,16 @@ fun main() {
         q.process(dry,y,1024,0,50,20,20000,false,false,300,100,120f,true,300,2,500f,false,1,90,50,false,true,true)
         check(x.contentEquals(y)) {"observer changed PCM at block "+i}
     }
-    println("PASS: known interference, clipping, silence and bit-identical observer output")
+    // Bypass must remove the dynamic gain, preserve delay processing, and
+    // remain within the protected output ceiling. Exercise each mode.
+    for (mode in listOf(1,2,0)) {
+        p.setLimiterTestMode(mode)
+        for (i in 0 until 40) {
+            p.beginAudioCheck(true)
+            p.process(dry,x,1024,0,50,20,20000,false,false,300,100,120f,true,300,2,500f,false,1,90,50,false,true,true)
+            check(x.all { abs(it.toInt())<=29491 })
+            if(mode==2 && i>2) check(p.observedMinGain()==1f && p.observedFraction(1024)==0f)
+        }
+    }
+    println("PASS: known interference, clipping, silence, bit-identical observer output and limiter A/B safety")
 }

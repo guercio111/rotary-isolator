@@ -2950,6 +2950,8 @@ class MainActivity : Activity() {
                                 audioCheck.resetHistory()
                                 checkWasEnabled = observeAudio
                             }
+                            val blockLimiterTest = limiterTestMode
+                            processor.setLimiterTestMode(blockLimiterTest)
                             processor.beginAudioCheck(observeAudio)
                             val checkStart = if (observeAudio) System.nanoTime() else 0L
                             processor.process(
@@ -2980,6 +2982,7 @@ class MainActivity : Activity() {
                                     blockDivision, blockMode, blockBpm, delayFeedbackPercent, delayTonePercent,
                                     blockFxBands, delayMix, delayOn, reverbOn,
                                     processor.observedMinGain(), processor.observedFraction(count),
+                                    blockLimiterTest, processor.observedSafetyFraction(count),
                                     processor.observedPrePeak(), processor.observedRegenPeak(), checkDspNs,
                                     track.underrunCount, inputFramesRead, outputFramesWritten)
                             }
@@ -3409,6 +3412,7 @@ class MainActivity : Activity() {
     }
 
     @Volatile private var audioCheckEnabled = false
+    @Volatile private var limiterTestMode = 0
     @Volatile private var activeAudioCheck: AudioCheck? = null
     private fun showAudioCheck() {
         val content = TextView(this).apply {
@@ -3461,6 +3465,18 @@ class MainActivity : Activity() {
             setOnCheckedChangeListener { _, checked -> audioCheckEnabled = checked }
         }
         panel.addView(checkSwitch,LinearLayout.LayoutParams(-1,dp(48)))
+        val limiterTestNames = arrayOf("NORMALE (1558)", "A: LIMITER FX ON / -8 dB", "B: LIMITER FX BYPASS / -8 dB")
+        panel.addView(Button(this).apply {
+            text = "TEST FX: " + limiterTestNames[limiterTestMode]
+            setOnClickListener {
+                AlertDialog.Builder(this@MainActivity).setTitle("TEST LIMITER FX — solo Delay")
+                    .setSingleChoiceItems(limiterTestNames,limiterTestMode) { dialog, choice ->
+                        limiterTestMode = choice
+                        text = "TEST FX: " + limiterTestNames[choice]
+                        dialog.dismiss()
+                    }.setNegativeButton("ANNULLA",null).show()
+            }
+        },LinearLayout.LayoutParams(-1,dp(48)))
         panel.addView(Button(this).apply {
             text = "LEGGI / COPIA AUDIO CHECK"
             setOnClickListener { showAudioCheck() }

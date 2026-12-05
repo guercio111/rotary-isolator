@@ -240,6 +240,12 @@ internal class SchroederReverb(private val sampleRate: Int, private val legacySp
     private var reverbLimiter = 1f
     private var delayLimiter = 1f
     private var observingAudio = false
+    private var limiterTestMode = 0
+    private var limiterTestPad = 1f
+    private var limiterTestBypass = 0f
+    internal var observedSafetySamples = 0
+        private set
+    internal fun setLimiterTestMode(mode: Int) { limiterTestMode = mode.coerceIn(0,2) }
     internal var observedMinGain = 1f
         private set
     internal var observedLimited = 0
@@ -252,7 +258,7 @@ internal class SchroederReverb(private val sampleRate: Int, private val legacySp
         observingAudio = enabled
         if (enabled) {
             observedMinGain = 1f; observedLimited = 0
-            observedPrePeak = 0f; observedRegenPeak = 0f
+            observedPrePeak = 0f; observedRegenPeak = 0f; observedSafetySamples = 0
         }
     }
     // Do not release peak attenuation between successive waveform crests.
@@ -1162,13 +1168,36 @@ internal class SchroederReverb(private val sampleRate: Int, private val legacySp
                 }
             }
 
+            // A and B have identical fixed -8 dB attenuation, outside the feedback
+            // loop. The original limiter state continues to run in every mode.
+            // B bypasses its gain only, with an emergency peak ceiling.
+            val padTarget = if (limiterTestMode == 0) 1f else 0.39810717f
+            val bypassTarget = if (limiterTestMode == 2) 1f else 0f
+            val step = 100f / sampleRate
+            if (limiterTestPad != padTarget) {
+                limiterTestPad += (padTarget-limiterTestPad).coerceIn(-step,step)
+                if (abs(limiterTestPad-padTarget)<1e-6f) limiterTestPad=padTarget
+            }
+            if (limiterTestBypass != bypassTarget) {
+                limiterTestBypass += (bypassTarget-limiterTestBypass).coerceIn(-step,step)
+                if (abs(limiterTestBypass-bypassTarget)<1e-6f) limiterTestBypass=bypassTarget
+            }
+            val diagnosticActive = limiterTestPad != 1f || limiterTestBypass != 0f
+            val appliedGain = if (limiterTestBypass == 0f) delayLimiter
+                else if (limiterTestBypass == 1f) 1f
+                else delayLimiter + (1f-delayLimiter)*limiterTestBypass
+            val testReturn = if (diagnosticActive) delayReturn * appliedGain * limiterTestPad
+                else delayReturn * delayLimiter
+            val emergency = diagnosticActive && abs(testReturn)>0.85f
+            val protectedReturn = if (emergency) testReturn.coerceIn(-0.85f,0.85f) else testReturn
             if (observingAudio) {
-                observedMinGain = minOf(observedMinGain, delayLimiter)
-                if (delayLimiter < 0.99f) observedLimited++
+                observedMinGain = minOf(observedMinGain, appliedGain)
+                if (appliedGain < 0.99f) observedLimited++
                 observedPrePeak = maxOf(observedPrePeak, delayMagnitude)
+                if (emergency) observedSafetySamples++
             }
             // Same final headroom boundary as Build 907.
-            val safe = (reverbReturn * reverbLimiter + delayReturn * delayLimiter)
+            val safe = (reverbReturn * reverbLimiter + protectedReturn)
                 .coerceIn(-0.90f, 0.90f)
             output[i] = (safe * 32767f).toInt().coerceIn(-32768, 32767).toShort()
         }
