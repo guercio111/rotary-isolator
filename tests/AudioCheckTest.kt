@@ -37,5 +37,18 @@ fun main() {
             if(mode==2 && i>2) check(p.observedMinGain()==1f && p.observedFraction(1024)==0f)
         }
     }
-    println("PASS: known interference, clipping, silence, bit-identical observer output and limiter A/B safety")
+    // Raw reference: distinct channels, exact integer delay and fixed gain.
+    val raw=RawSingleTap(48000)
+    raw.start(5)
+    val rawInput=ShortArray(40){ i -> ((i+1)*731*(if(i%2==0) 1 else -1)).toShort() }
+    val rawOutput=ShortArray(40)
+    raw.process(rawInput,rawOutput,20,true,100)
+    for(i in rawOutput.indices) {
+        val expected=if(i<10) 0 else (rawInput[i-10]*0.89125094f).toInt()
+        check(rawOutput[i].toInt()==expected) {"RAW mismatch at "+i}
+    }
+    raw.start(5)
+    raw.process(rawInput,rawOutput,20,false,100)
+    check(rawOutput.all{it==0.toShort()})
+    println("PASS: known interference, clipping, silence, bit-identical observer output, limiter A/B safety and raw stereo single tap")
 }
