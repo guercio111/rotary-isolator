@@ -69,5 +69,31 @@ fun main() {
     }
     check(bandRms(50.0)<0.01)
     check(bandRms(1000.0)>0.65)
-    println("PASS: RAW single tap, LR4 selected bands, identical C/D all-bands reference and prior diagnostics")
+    // Dynamic trace: integer stationary E equals D, including crossover.
+    val fixed=RawSingleTap(48000); val dynamic=RawSingleTap(48000)
+    fixed.start(5); dynamic.start(5)
+    val trace=RawTapTrace(20)
+    trace.old.fill(5f);trace.next.fill(5f);trace.blend.fill(1f)
+    fixed.process(rawInput,co,20,true,100,true,false,true,true)
+    dynamic.process(rawInput,dout,20,true,100,true,false,true,true,trace)
+    check(co.contentEquals(dout))
+    // Fractional + dual-tap blend on two distinct PCM channels.
+    dynamic.start(5)
+    trace.old.fill(2f);trace.next.fill(4.5f);trace.blend.fill(0.25f)
+    dynamic.process(rawInput,dout,20,true,100,true,true,true,true,trace)
+    for(i in 10 until 40) {
+        val expected=((rawInput[i-4]*0.75f+(rawInput[i-8]+rawInput[i-10])*0.125f)*0.89125094f).toInt()
+        check(abs(dout[i].toInt()-expected)<=1)
+    }
+    // Real scheduler trace must respond to the phase fader at long divisions.
+    val phase=StereoFxProcessor(48000, historicalSelectableSend=true, restored1506Audio=true)
+    phase.setLimiterTestMode(5)
+    fun runPhase(offset:Float) {
+        repeat(30) {
+            phase.process(dry,x,1024,0,50,20,20000,false,false,300,100,120f,true,300,8,500f,false,1,0,50,false,true,true,fxPhaseOffsetMs=offset)
+        }
+    }
+    runPhase(0f);val baseTap=phase.rawTapMs()
+    runPhase(40f);check(abs(phase.rawTapMs()-baseTap-40f)<0.1f)
+    println("PASS: raw fixed and dynamic taps, LR4, actual fader phase trace and prior diagnostics")
 }

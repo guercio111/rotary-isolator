@@ -239,6 +239,9 @@ internal class SchroederReverb(private val sampleRate: Int, private val legacySp
     // Delay/Echo peaks must never duck the Reverb return.
     private var reverbLimiter = 1f
     private var delayLimiter = 1f
+    // Optional read-only trace of the existing audible scheduler. No change
+    // to the normal delay coordinates, smoothing, feedback or output.
+    internal var diagnosticTapTrace: RawTapTrace? = null
     private var observingAudio = false
     private var limiterTestMode = 0
     private var limiterTestPad = 1f
@@ -982,6 +985,11 @@ internal class SchroederReverb(private val sampleRate: Int, private val legacySp
                 delayTransitionFromSamples == delayTransitionToSamples ->
                     oldFeedbackTap * oldTapGain + newFeedbackTap * newTapGain
                 else -> singleFeedbackTap(oldFeedbackTap, newFeedbackTap, transitionBlend)
+            }
+            diagnosticTapTrace?.let { trace ->
+                trace.old[i] = (delayTransitionFromSamples + oldPhaseSamples).coerceIn(1f, (delayBuffer.size - 2).toFloat())
+                trace.next[i] = (delayTransitionToSamples + phaseOffsetSamples).coerceIn(1f, (delayBuffer.size - 2).toFloat())
+                trace.blend[i] = newTapGain
             }
             val delayed = oldOutputTap * oldTapGain + newOutputTap * newTapGain
             if (delayTransitionPosition < delayTransitionLength) {
