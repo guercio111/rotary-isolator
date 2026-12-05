@@ -11,12 +11,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - version: 1404
+          - version: '1404'
             sha: 12e5cd902f05b2001890d0287c51e886ac41a514
-          - version: 1567
+          - version: '1496'
+            sha: 5241a00e9b298af9e2fcdc4511955823329d4382
+          - version: '1567'
             sha: b746782fc6b6ea81f4c8077712babd19739845b6
-          - version: 1568
-            sha: 24949095d2c8f2cb2e7ed69d8ab40e5527441bb0
     steps:
       - uses: actions/checkout@v4
         with:
@@ -35,10 +35,14 @@ jobs:
           P=RotaryIsolator/app/src/main/java/com/example/rotaryisolator
           git cat-file -e "$REF^{commit}" || git fetch origin "$REF"
           git show "$REF:$P/SchroederReverb.kt" > /tmp/dsp-measure/SchroederReverb.kt
-          if [ "$VERSION" != 1404 ]; then
+          if [ "$VERSION" = 1567 ]; then
             git show "$REF:$P/StereoFxProcessor.kt" > /tmp/dsp-measure/StereoFxProcessor.kt
           fi
-          cp "tests/diagnostic/Adapter$VERSION.kt" /tmp/dsp-measure/Adapter.kt
+          if [ "$VERSION" = 1567 ]; then
+            cp tests/diagnostic/Adapter1567.kt /tmp/dsp-measure/Adapter.kt
+          else
+            cp tests/diagnostic/Adapter1404.kt /tmp/dsp-measure/Adapter.kt
+          fi
           cp tests/diagnostic/ProductionMeasurements.kt /tmp/dsp-measure/
           kotlinc /tmp/dsp-measure/*.kt -include-runtime -d /tmp/dsp-measure.jar
           java -Xmx1g -jar /tmp/dsp-measure.jar | tee "measurements-$VERSION.csv"

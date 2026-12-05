@@ -2,92 +2,67 @@ package com.example.rotaryisolator
 import kotlin.math.*
 private const val RATE=48000
 private const val B=1024
-private val BEATS=doubleArrayOf(1.0/16,1.0/8,0.25,0.5,0.75,1.0,2.0,4.0,8.0,16.0)
-private fun period(d:Int)=(RATE*0.5*BEATS[d]).roundToInt()
-private fun db(r:Double)=20*log10(r.coerceAtLeast(1e-12))
-private fun runBurst(d:Int,mode:Int,mask:Int,fb:Int,tone:Int):DoubleArray {
-    val dsp=DiagnosticAdapter()
-    val input=ShortArray(B);val output=ShortArray(B)
-    val p=period(d);val burst=minOf(2048,p/3);val phase=-5f
-    fun block(n:Int) { dsp.process(input,output,n,d,mode,mask,fb,tone,phase) }
-    repeat(55){block(B)}
-    val starts=intArrayOf(p-240,2*p-240)
-    val energy=DoubleArray(2);val peak=IntArray(2);val pos=IntArray(2){-1}
-    val total=starts[1]+burst+512
-    var offset=0
-    while(offset<total){
-        val n=minOf(B,total-offset)
-        input.fill(0)
-        for(i in 0 until n){
-            val t=offset+i
-            if(t<burst) input[i]=(4200*sin(2*PI*7000*t/RATE)*sin(PI*t/burst).pow(2)).roundToInt().toShort()
-        }
-        block(n)
-        for(i in 0 until n){
-            val t=offset+i;val x=output[i].toInt()
-            for(j in 0..1)if(t in (starts[j]-8) until (starts[j]+burst+256)){
-                energy[j]+=x.toDouble()*x
-                if(abs(x)>peak[j]){peak[j]=abs(x);pos[j]=t}
-            }
-        }
-        offset+=n
-    }
-    return doubleArrayOf(sqrt(energy[0]),sqrt(energy[1]),pos[0].toDouble(),pos[1].toDouble())
+private const val BPM=126.91
+private const val LAT=326.20
+private const val WARM=RATE*24
+private const val WINDOW=RATE*8
+private val BEAT=60.0/BPM
+private val MULT=doubleArrayOf(1.0,2.0,4.0,8.0,16.0)
+private fun db(x:Double)=20*log10(x.coerceAtLeast(1e-12))
+private fun source(n:Int):Double {
+    val t=n.toDouble()/RATE
+    val phase=t/BEAT-floor(t/BEAT)
+    val part=floor(t/BEAT).toInt()
+    val hatPhase=phase*4-floor(phase*4)
+    val freq=220.0*2.0.pow(((part/2)*5%12)/12.0)
+    val kick=.24*sin(2*PI*(30*phase+2.0*(1-exp(-phase*15))))*exp(-phase*8)
+    val melody=.12*sin(2*PI*freq*phase*BEAT)*sin(PI*phase).pow(2)
+    val hat=.11*(sin(2*PI*3200*hatPhase*BEAT/4)+.5*sin(2*PI*7111*hatPhase*BEAT/4))*exp(-hatPhase*12)
+    return kick+melody+hat
 }
-private fun fader(d:Int,mode:Int,mask:Int,move:Boolean):DoubleArray {
+private fun render(d:Int,fb:Int,mask:Int,err:Double,jitter:Boolean):DoubleArray {
     val dsp=DiagnosticAdapter();val input=ShortArray(B);val output=ShortArray(B)
-    val warm=period(d)+RATE;val total=warm+RATE*2
-    var offset=0;var previous=0;var square=0.0;var sum=0.0;var count=0;var peak=0;var over=0
-    val histogram=IntArray(65536)
-    while(offset<total){
-        val n=minOf(B,total-offset)
-        for(i in 0 until n){
-            val t=(offset+i).toDouble()/RATE
-            input[i]=(2600*sin(2*PI*437.13*t)+1800*sin(2*PI*1871.5*t)+1200*sin(2*PI*6133.7*t)).roundToInt().toShort()
+    val transport=(LAT*RATE/1000).roundToInt()
+    val dry=DoubleArray(WINDOW);val wet=DoubleArray(WINDOW);val mix=DoubleArray(WINDOW)
+    var pos=0
+    while(pos<WARM+WINDOW){
+        val n=minOf(B,WARM+WINDOW-pos)
+        for(i in 0 until n)input[i]=(source(pos+i)*32767).roundToInt().coerceIn(-32768,32767).toShort()
+        // Residual correction is a deliberately simulated stress condition, not a measured jitter trace.
+        val q=if(jitter) .8*sin(2*PI*.7*pos/RATE) else 0.0
+        val period=BEAT*MULT[d]*1000
+        var phase=-LAT+err+q
+        // At long subdivisions 1404/1496 and 1567 use the same coordinates
+        // for this measured latency. At 1 beat only, the older DSP wraps.
+        if(d==0)phase=-LAT+err+q
+        dsp.process(input,output,n,d+5,1,mask,fb,50,phase.toFloat())
+        for(i in 0 until n)if(pos+i>=WARM){
+            val k=pos+i-WARM
+            // WET sample produced from the capture timeline at t arrives at t+LAT.
+            // Compare it to the original source at that future physical time.
+            dry[k]=source(pos+i+transport)
+            wet[k]=output[i]/32768.0
+            mix[k]=dry[k]+wet[k]
         }
-        val step=(offset-warm).coerceAtLeast(0)/B
-        val phase=if(move&&offset>=warm) (-40f+80f*abs((step%12)-6)/6f) else 0f
-        dsp.process(input,output,n,d,mode,mask,60,50,phase)
-        for(i in 0 until n){
-            val v=output[i].toInt();val diff=abs(v-previous);previous=v
-            if(offset+i>=warm){
-                square+=diff.toDouble()*diff;sum+=v.toDouble()*v;count++
-                peak=maxOf(peak,diff);histogram[diff.coerceAtMost(65535)]++
-                if(diff>12000)over++
-            }
-        }
-        offset+=n
+        pos+=n
     }
-    var cumulative=0;var p99=0
-    for(i in histogram.indices){cumulative+=histogram[i];if(cumulative>=count*0.99){p99=i;break}}
-    return doubleArrayOf(sqrt(square/count),sqrt(sum/count),p99.toDouble(),peak.toDouble(),100.0*over/count)
+    var dd=0.0;var ww=0.0;var dw=0.0;var mm=0.0;var peak=0.0;var clip=0
+    var prev=0.0;var diff=0.0
+    for(i in dry.indices){
+        val a=dry[i];val b=wet[i];val m=mix[i]
+        dd+=a*a;ww+=b*b;dw+=a*b;mm+=m*m
+        peak=max(peak,abs(m));if(abs(m)>1)clip++
+        if(i>0)diff+=(m-prev)*(m-prev)
+        prev=m
+    }
+    return doubleArrayOf(db(sqrt(ww/dd)),dw/sqrt(dd*ww).coerceAtLeast(1e-12),db(peak),100.0*clip/WINDOW,db(sqrt(mm/dd)),db(sqrt(diff/mm)))
 }
 fun main(){
-    println("TIMING,beat,expected_interval_frames,measured_interval_frames,first_peak_frame,second_peak_frame")
-    for(d in BEATS.indices){
-        val x=runBurst(d,1,6,90,50)
-        println("TIMING,${BEATS[d]},${period(d)},${x[3]-x[2]},${x[2]},${x[3]}")
-    }
-    println("CONTROL,beat,mode,mask,feedback,tone,first_norm,second_norm,second_relative_db")
-    for(mode in 0..2)for(mask in intArrayOf(6,4)){
-        for(fb in intArrayOf(0,22,45,67,90)){
-            val x=runBurst(6,mode,mask,fb,50)
-            println("CONTROL,2,$mode,$mask,$fb,50,${x[0]},${x[1]},${db(x[1]/x[0].coerceAtLeast(1.0))}")
+    for(d in 1..4)for(mask in intArrayOf(6,4))for(fb in intArrayOf(0,90)){
+        for(err in doubleArrayOf(0.0,1.0,3.0)){
+            println("TRANSPORT,${MULT[d]},$mask,$fb,$err,false,${render(d,fb,mask,err,false).joinToString(",")}")
         }
-        for(tone in intArrayOf(0,25,75,100)){
-            val x=runBurst(6,mode,mask,90,tone)
-            println("CONTROL,2,$mode,$mask,90,$tone,${x[0]},${x[1]},${db(x[1]/x[0].coerceAtLeast(1.0))}")
-        }
-        for(d in intArrayOf(7,8,9)){
-            for(fb in intArrayOf(0,90)){
-                val x=runBurst(d,mode,mask,fb,50)
-                println("CONTROL,${BEATS[d]},$mode,$mask,$fb,50,${x[0]},${x[1]},${db(x[1]/x[0].coerceAtLeast(1.0))}")
-            }
-        }
+        println("TRANSPORT,${MULT[d]},$mask,$fb,0.0,true,${render(d,fb,mask,0.0,true).joinToString(",")}")
     }
-    println("FADER,beat,mode,mask,moving,derivative_rms,wet_rms,p99_jump,max_jump,pct_over_12000")
-    for(d in intArrayOf(6,9))for(mode in intArrayOf(1,2))for(mask in intArrayOf(6,4))for(move in booleanArrayOf(false,true)){
-        val x=fader(d,mode,mask,move)
-        println("FADER,${BEATS[d]},$mode,$mask,$move,${x.joinToString(",")}")
-    }
+    println("METRIC_ORDER,wet_relative_to_dry_dB,correlation,estimated_peak_dBFS,pct_over_full_scale,mix_relative_to_dry_dB,normalized_first_difference_dB")
 }
