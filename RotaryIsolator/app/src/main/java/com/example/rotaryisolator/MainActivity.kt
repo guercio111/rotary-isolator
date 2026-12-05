@@ -2900,6 +2900,9 @@ class MainActivity : Activity() {
                 var outputFramesWritten = 0L
                 val latencyEstimator = FrameLatencyEstimator(sampleRate)
                 val startupConfirmation = StartupLatencyConfirmation()
+                val audioCheck = AudioCheck(sampleRate)
+                activeAudioCheck = audioCheck
+                var checkWasEnabled = false
                 var latencyEpoch = fxLatencyEpoch
                 var lastLatencyPoll = 0L
                 var lastLatencyDiagnostic = 0L
@@ -2942,6 +2945,13 @@ class MainActivity : Activity() {
                             val blockFxBands = historicalFxBands
                             val blockManualMs = manualDelayTimeMs(blockMode)
                             val blockPeriod = if (blockManual) blockManualMs else fxPeriodMsForDivision(blockDivision, blockBpm)
+                            val observeAudio = audioCheckEnabled
+                            if (observeAudio != checkWasEnabled) {
+                                audioCheck.resetHistory()
+                                checkWasEnabled = observeAudio
+                            }
+                            processor.beginAudioCheck(observeAudio)
+                            val checkStart = if (observeAudio) System.nanoTime() else 0L
                             processor.process(
                                 stereoBuffer, wetBuffer, count,
                                 reverbMix, reverbSize, reverbHpHz, reverbLpHz, false,
@@ -2952,6 +2962,7 @@ class MainActivity : Activity() {
                                 reverbFeedbackPercent, 50, reverbColorPercent,
                                 delaySyncOffsetMs, currentFxPhaseOffsetMs(blockDivision, blockPeriod, blockManual), reverbBeatPercent
                             )
+                            val checkDspNs = if (observeAudio) System.nanoTime() - checkStart else 0L
                             fxAppliedPhaseDelayMs = processor.getFxPhaseDelayMs()
                             var written = 0
                             while (written < shortCount && captureRunning) {
@@ -2962,6 +2973,15 @@ class MainActivity : Activity() {
                                 if (n <= 0) throw IllegalStateException("AudioTrack write non riuscita: $n")
                                 written += n
                                 outputFramesWritten += StereoFxProcessor.frames(n).toLong()
+                            }
+
+                            if (observeAudio) {
+                                audioCheck.offer(stereoBuffer, wetBuffer, count, fxOutputLatencyMs,
+                                    blockDivision, blockMode, blockBpm, delayFeedbackPercent, delayTonePercent,
+                                    blockFxBands, delayMix, delayOn, reverbOn,
+                                    processor.observedMinGain(), processor.observedFraction(count),
+                                    processor.observedPrePeak(), processor.observedRegenPeak(), checkDspNs,
+                                    track.underrunCount, inputFramesRead, outputFramesWritten)
                             }
 
                             // Calibrate transport using matching frame ordinals, not
@@ -3070,6 +3090,8 @@ class MainActivity : Activity() {
                 } catch (t: Throwable) {
                     if (captureRunning) scheduleCaptureRestart(projection, t)
                 } finally {
+                    audioCheck.close()
+                    if (activeAudioCheck === audioCheck) activeAudioCheck = null
                     captureRunning = false
                 }
             }, "Frequalizer-ReverbReturn").apply { priority = Thread.MAX_PRIORITY; start() }
@@ -3386,6 +3408,37 @@ class MainActivity : Activity() {
         }
     }
 
+    @Volatile private var audioCheckEnabled = false
+    @Volatile private var activeAudioCheck: AudioCheck? = null
+    private fun showAudioCheck() {
+        val content = TextView(this).apply {
+            textSize = 12f
+            setPadding(dp(12),dp(10),dp(12),dp(10))
+            setTextIsSelectable(true)
+            typeface = android.graphics.Typeface.MONOSPACE
+        }
+        val dlg = AlertDialog.Builder(this).setTitle("AUDIO CHECK")
+            .setView(ScrollView(this).apply { addView(content) })
+            .setPositiveButton("CHIUDI",null)
+            .setNeutralButton("COPIA",null).create()
+        val refresh = object : Runnable {
+            override fun run() {
+                if (!dlg.isShowing) return
+                content.text = if (!audioCheckEnabled) "Attiva AUDIO CHECK nelle OPTIONS."
+                    else activeAudioCheck?.report ?: "Avvia la musica e il Delay. In attesa di audio..."
+                handler.postDelayed(this, 750L)
+            }
+        }
+        dlg.setOnDismissListener { handler.removeCallbacks(refresh) }
+        dlg.show()
+        dlg.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+            val clipboard = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("FREQUALIZER AUDIO CHECK",content.text))
+            Toast.makeText(this,"Diagnostica copiata",Toast.LENGTH_SHORT).show()
+        }
+        refresh.run()
+    }
+
     private fun showOptions(){
         val panel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(18),dp(8),dp(18),dp(4))}
         val names=listOf("Controlli EQ","Controlli Isolator","Controlli Filtri","Controlli Gain","Personalizza colori")
@@ -3402,6 +3455,16 @@ class MainActivity : Activity() {
             }}
             panel.addView(b,LinearLayout.LayoutParams(-1,dp(44)))
         }
+        val checkSwitch = Switch(this).apply {
+            text = "AUDIO CHECK • diagnostica passiva"
+            isChecked = audioCheckEnabled
+            setOnCheckedChangeListener { _, checked -> audioCheckEnabled = checked }
+        }
+        panel.addView(checkSwitch,LinearLayout.LayoutParams(-1,dp(48)))
+        panel.addView(Button(this).apply {
+            text = "LEGGI / COPIA AUDIO CHECK"
+            setOnClickListener { showAudioCheck() }
+        },LinearLayout.LayoutParams(-1,dp(44)))
         val defaultsRow=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(8),dp(6),dp(8),dp(4))}
         defaultsRow.addView(label("DEFAULT SETTINGS ALL'AVVIO",13f,Color.WHITE),LinearLayout.LayoutParams(0,dp(46),1f))
         val defaultsSwitch=Switch(this).apply{

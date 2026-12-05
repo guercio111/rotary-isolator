@@ -70,6 +70,8 @@ jobs:
           cp RotaryIsolator/app/src/main/java/com/example/rotaryisolator/FreeLayoutHost.kt extracted/RotaryIsolator/app/src/main/java/com/example/rotaryisolator/FreeLayoutHost.kt
           cp RotaryIsolator/app/src/main/java/com/example/rotaryisolator/SchroederReverb.kt extracted/RotaryIsolator/app/src/main/java/com/example/rotaryisolator/SchroederReverb.kt
           cp RotaryIsolator/app/src/main/java/com/example/rotaryisolator/StereoFxProcessor.kt extracted/RotaryIsolator/app/src/main/java/com/example/rotaryisolator/StereoFxProcessor.kt
+          cp RotaryIsolator/app/src/main/java/com/example/rotaryisolator/AudioCheck.kt extracted/RotaryIsolator/app/src/main/java/com/example/rotaryisolator/AudioCheck.kt
+          cmp RotaryIsolator/app/src/main/java/com/example/rotaryisolator/AudioCheck.kt extracted/RotaryIsolator/app/src/main/java/com/example/rotaryisolator/AudioCheck.kt
           cp RotaryIsolator/app/src/main/java/com/example/rotaryisolator/AudioCaptureForegroundService.kt extracted/RotaryIsolator/app/src/main/java/com/example/rotaryisolator/AudioCaptureForegroundService.kt
           cp RotaryIsolator/app/src/main/java/com/example/rotaryisolator/BeatEngine.java extracted/RotaryIsolator/app/src/main/java/com/example/rotaryisolator/BeatEngine.java
           cp RotaryIsolator/app/src/main/java/com/example/rotaryisolator/FrameLatencyEstimator.java extracted/RotaryIsolator/app/src/main/java/com/example/rotaryisolator/FrameLatencyEstimator.java
@@ -231,6 +233,11 @@ jobs:
         run: |
           kotlinc RotaryIsolator/app/src/main/java/com/example/rotaryisolator/SchroederReverb.kt RotaryIsolator/app/src/main/java/com/example/rotaryisolator/StereoFxProcessor.kt tests/Restored1506AudioTest.kt -include-runtime -d /tmp/restored1506.jar
           java -Xmx1g -jar /tmp/restored1506.jar
+
+      - name: Test passive Audio Check and PCM identity
+        run: |
+          kotlinc RotaryIsolator/app/src/main/java/com/example/rotaryisolator/AudioCheck.kt RotaryIsolator/app/src/main/java/com/example/rotaryisolator/SchroederReverb.kt RotaryIsolator/app/src/main/java/com/example/rotaryisolator/StereoFxProcessor.kt tests/AudioCheckTest.kt -include-runtime -d /tmp/audio-check.jar
+          java -Xmx1g -jar /tmp/audio-check.jar
 
       - name: Build APK
         run: |

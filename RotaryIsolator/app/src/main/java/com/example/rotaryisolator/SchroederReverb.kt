@@ -239,6 +239,22 @@ internal class SchroederReverb(private val sampleRate: Int, private val legacySp
     // Delay/Echo peaks must never duck the Reverb return.
     private var reverbLimiter = 1f
     private var delayLimiter = 1f
+    private var observingAudio = false
+    internal var observedMinGain = 1f
+        private set
+    internal var observedLimited = 0
+        private set
+    internal var observedPrePeak = 0f
+        private set
+    internal var observedRegenPeak = 0f
+        private set
+    internal fun beginAudioCheck(enabled: Boolean) {
+        observingAudio = enabled
+        if (enabled) {
+            observedMinGain = 1f; observedLimited = 0
+            observedPrePeak = 0f; observedRegenPeak = 0f
+        }
+    }
     // Do not release peak attenuation between successive waveform crests.
     // The old fast release caused gain modulation of loud regenerated tails.
     private var delayPeakHoldRemaining = 0
@@ -1047,6 +1063,7 @@ internal class SchroederReverb(private val sampleRate: Int, private val legacySp
                     cleanRegeneration + presenceBlend * (filteredRegeneration - cleanRegeneration)
                 } else if (restored1506Audio) cleanRegeneration else feedbackContribution
                 delayRegenerationEpoch[safeWriteIndex] = feedbackEpoch
+                if (observingAudio) observedRegenPeak = maxOf(observedRegenPeak, abs(delayRegeneration[safeWriteIndex]))
             } else {
                 // Inactive positions must not expose stale samples after wrap.
                 delayBuffer[safeWriteIndex] = 0f
@@ -1145,6 +1162,11 @@ internal class SchroederReverb(private val sampleRate: Int, private val legacySp
                 }
             }
 
+            if (observingAudio) {
+                observedMinGain = minOf(observedMinGain, delayLimiter)
+                if (delayLimiter < 0.99f) observedLimited++
+                observedPrePeak = maxOf(observedPrePeak, delayMagnitude)
+            }
             // Same final headroom boundary as Build 907.
             val safe = (reverbReturn * reverbLimiter + delayReturn * delayLimiter)
                 .coerceIn(-0.90f, 0.90f)
