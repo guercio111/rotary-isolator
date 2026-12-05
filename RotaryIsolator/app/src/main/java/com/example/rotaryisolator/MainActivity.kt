@@ -2825,14 +2825,20 @@ class MainActivity : Activity() {
         }
         try {
             val sampleRate = 48000
+            // I/J share the same stereo streams. K deliberately recreates
+            // native mono capture/playback, keeping the DSP in stereo internally.
+            val nativeMono = audioRouteTest == 2
+            val channels = if (nativeMono) 1 else 2
+            val inputMask = if (nativeMono) android.media.AudioFormat.CHANNEL_IN_MONO else android.media.AudioFormat.CHANNEL_IN_STEREO
+            val outputMask = if (nativeMono) android.media.AudioFormat.CHANNEL_OUT_MONO else android.media.AudioFormat.CHANNEL_OUT_STEREO
             val format = android.media.AudioFormat.Builder()
                 .setEncoding(android.media.AudioFormat.ENCODING_PCM_16BIT)
                 .setSampleRate(sampleRate)
-                .setChannelMask(android.media.AudioFormat.CHANNEL_IN_STEREO)
+                .setChannelMask(inputMask)
                 .build()
             val minBuffer = android.media.AudioRecord.getMinBufferSize(
                 sampleRate,
-                android.media.AudioFormat.CHANNEL_IN_STEREO,
+                inputMask,
                 android.media.AudioFormat.ENCODING_PCM_16BIT
             )
             if (minBuffer <= 0) throw IllegalStateException("AudioRecord buffer non valido: $minBuffer")
@@ -2844,7 +2850,7 @@ class MainActivity : Activity() {
                 .build()
             val record = android.media.AudioRecord.Builder()
                 .setAudioFormat(format)
-                .setBufferSizeInBytes(maxOf(minBuffer * 2, 16384))
+                .setBufferSizeInBytes(maxOf(minBuffer * 2, 8192 * channels))
                 .setAudioPlaybackCaptureConfig(config)
                 .build()
             if (record.state != android.media.AudioRecord.STATE_INITIALIZED) {
@@ -2852,14 +2858,14 @@ class MainActivity : Activity() {
                 throw IllegalStateException("AudioRecord non inizializzato sul dispositivo")
             }
             val minOut = android.media.AudioTrack.getMinBufferSize(
-                sampleRate, android.media.AudioFormat.CHANNEL_OUT_STEREO,
+                sampleRate, outputMask,
                 android.media.AudioFormat.ENCODING_PCM_16BIT
             )
             if (minOut <= 0) throw IllegalStateException("AudioTrack buffer non valido: $minOut")
             val outputFormat = android.media.AudioFormat.Builder()
                 .setEncoding(android.media.AudioFormat.ENCODING_PCM_16BIT)
                 .setSampleRate(sampleRate)
-                .setChannelMask(android.media.AudioFormat.CHANNEL_OUT_STEREO)
+                .setChannelMask(outputMask)
                 .build()
             // Route the wet return as normal media so it follows the selected
             // music output (including Bluetooth). The capture config excludes
@@ -2871,7 +2877,7 @@ class MainActivity : Activity() {
             val track = android.media.AudioTrack.Builder()
                 .setAudioAttributes(outputAttributes)
                 .setAudioFormat(outputFormat)
-                .setBufferSizeInBytes(maxOf(minOut * 2, 16384))
+                .setBufferSizeInBytes(maxOf(minOut * 2, 8192 * channels))
                 .setTransferMode(android.media.AudioTrack.MODE_STREAM)
                 .build()
             if (track.state != android.media.AudioTrack.STATE_INITIALIZED) {
@@ -2886,13 +2892,14 @@ class MainActivity : Activity() {
             captureRecord = record
             track.play()
             record.startRecording()
-            captureDiag("I/O avviato: rate=$sampleRate minInBuffer=$minBuffer inBuffer=${maxOf(minBuffer * 2, 16384)} minOutBuffer=$minOut outBuffer=${maxOf(minOut * 2, 16384)} recordState=${record.state} recordingState=${record.recordingState} trackState=${track.state} playState=${track.playState}")
+            captureDiag("I/O avviato: rate=$sampleRate minInBuffer=$minBuffer inBuffer=${maxOf(minBuffer * 2, 8192 * channels)} minOutBuffer=$minOut outBuffer=${maxOf(minOut * 2, 8192 * channels)} recordState=${record.state} recordingState=${record.recordingState} trackState=${track.state} playState=${track.playState}")
             captureRunning = true
             captureThread = Thread({
                 // Smaller audio blocks reduce FX band-switch command latency without changing BPM logic.
                 val buffer = ShortArray(1024) // unchanged mono BPM block
                 val stereoBuffer = ShortArray(buffer.size * 2)
                 val wetBuffer = ShortArray(stereoBuffer.size)
+                val monoWetBuffer = ShortArray(buffer.size)
                 val processor = parallelReverbProcessor ?: return@Thread
                 var lastUi = 0L
                 var lastReadCompleted = 0L
@@ -2913,8 +2920,9 @@ class MainActivity : Activity() {
                 try {
                     while (captureRunning) {
                         val readStarted = android.os.SystemClock.elapsedRealtime()
-                        val shortCount = record.read(stereoBuffer, 0, stereoBuffer.size)
-                        val count = if (shortCount > 0) StereoFxProcessor.frames(shortCount) else shortCount
+                        val shortCount = if (nativeMono) record.read(buffer, 0, buffer.size)
+                            else record.read(stereoBuffer, 0, stereoBuffer.size)
+                        val count = if (shortCount > 0 && !nativeMono) StereoFxProcessor.frames(shortCount) else shortCount
                         val readCompleted = android.os.SystemClock.elapsedRealtime()
                         if (lastReadCompleted > 0L && readCompleted - lastReadCompleted > 100L) {
                             captureDiag("GAP tra letture AudioRecord: ${readCompleted - lastReadCompleted}ms; readDuration=${readCompleted - readStarted}ms count=$count recordState=${record.state} recordingState=${record.recordingState} trackPlayState=${track.playState}")
@@ -2926,7 +2934,8 @@ class MainActivity : Activity() {
                             // capture PCM. Do this before FX DSP and blocking AudioTrack
                             // writes so FX-band changes/output backpressure cannot delay
                             // the detector's streaming timeline.
-                            StereoFxProcessor.downmix(stereoBuffer, buffer, count)
+                            if (nativeMono) StereoFxProcessor.expandMono(buffer, stereoBuffer, count)
+                            else StereoFxProcessor.downmix(stereoBuffer, buffer, count)
                             processValidatedBpm(buffer, count, readCompleted)
                             captureRestartAttempts = 0
                             var peak = 0
@@ -2966,15 +2975,24 @@ class MainActivity : Activity() {
                             )
                             val checkDspNs = if (observeAudio) System.nanoTime() - checkStart else 0L
                             fxAppliedPhaseDelayMs = processor.getFxPhaseDelayMs()
+                            // I: native stereo. J: same capture and DSP, average
+                            // the wet L/R channels only. K: mono native output.
+                            val routeLabel = if(nativeMono) "K MONO NATIVO" else if(audioRouteTest == 1) "J DOPPIO MONO" else "I STEREO"
+                            if (nativeMono || routeLabel.startsWith("J")) {
+                                StereoFxProcessor.downmix(wetBuffer, monoWetBuffer, count)
+                                StereoFxProcessor.expandMono(monoWetBuffer, wetBuffer, count)
+                            }
+                            activeAudioRouteLabel = routeLabel
+                            val playbackBuffer = if(nativeMono) monoWetBuffer else wetBuffer
                             var written = 0
                             while (written < shortCount && captureRunning) {
                                 val writeStarted = android.os.SystemClock.elapsedRealtime()
-                                val n = track.write(wetBuffer, written, shortCount - written, android.media.AudioTrack.WRITE_BLOCKING)
+                                val n = track.write(playbackBuffer, written, shortCount - written, android.media.AudioTrack.WRITE_BLOCKING)
                                 val writeDuration = android.os.SystemClock.elapsedRealtime() - writeStarted
                                 if (writeDuration > 80L || n <= 0) captureDiag("AudioTrack.write: n=$n duration=${writeDuration}ms written=$written/$shortCount trackState=${track.state} playState=${track.playState}")
                                 if (n <= 0) throw IllegalStateException("AudioTrack write non riuscita: $n")
                                 written += n
-                                outputFramesWritten += StereoFxProcessor.frames(n).toLong()
+                                outputFramesWritten += (if(nativeMono) n else StereoFxProcessor.frames(n)).toLong()
                             }
 
                             if (observeAudio) {
@@ -3078,7 +3096,7 @@ class MainActivity : Activity() {
                                 lastUi = now
                                 handler.post {
                                     captureStatusView?.text =
-                                        "REVERB PARALLELO ATTIVO • 48 kHz stereo\n" +
+                                        "REVERB PARALLELO ATTIVO • 48 kHz $routeLabel\n" +
                                         "Ingresso Morphe RMS: ${"%.1f".format(rmsDb)} dBFS\n" +
                                         "Picco: ${"%.1f".format(peakDb)} dBFS\n" +
                                         "DISSOLVENZA: ${"%.1f".format(reverbFadeMs / 1000f)} s • ${if (reverbOn) "ON" else "OFF"}\n\n" +
@@ -3413,6 +3431,22 @@ class MainActivity : Activity() {
 
     @Volatile private var audioCheckEnabled = false
     @Volatile private var limiterTestMode = 0
+    @Volatile private var audioRouteTest = 0
+    @Volatile private var activeAudioRouteLabel = "I STEREO"
+    private val audioRouteNames = arrayOf("I: STEREO", "J: DOPPIO MONO (uscita stereo)", "K: MONO NATIVO Android")
+    private fun selectAudioRoute(choice: Int) {
+        val old = audioRouteTest
+        audioRouteTest = choice.coerceIn(0,2)
+        // Only changes to the native stream format need an I/O restart.
+        // Reuse the existing projection and cleanup guard; no new consent.
+        if ((old == 2) != (audioRouteTest == 2)) {
+            val projection = captureProjection
+            if (projection != null && captureNeeded() && !captureRestartPending) {
+                releaseCaptureIoOnly()
+                beginAudioCapture(projection)
+            }
+        }
+    }
     @Volatile private var activeAudioCheck: AudioCheck? = null
     private fun showAudioCheck() {
         val content = TextView(this).apply {
@@ -3429,7 +3463,7 @@ class MainActivity : Activity() {
             override fun run() {
                 if (!dlg.isShowing) return
                 content.text = if (!audioCheckEnabled) "Attiva AUDIO CHECK nelle OPTIONS."
-                    else activeAudioCheck?.report ?: "Avvia la musica e il Delay. In attesa di audio..."
+                    else "I/O ATTIVO: $activeAudioRouteLabel\n" + (activeAudioCheck?.report ?: "Avvia la musica e il Delay. In attesa di audio...")
                 handler.postDelayed(this, 750L)
             }
         }
@@ -3473,6 +3507,17 @@ class MainActivity : Activity() {
                     .setSingleChoiceItems(limiterTestNames,limiterTestMode) { dialog, choice ->
                         limiterTestMode = choice
                         text = "TEST FX: " + limiterTestNames[choice]
+                        dialog.dismiss()
+                    }.setNegativeButton("ANNULLA",null).show()
+            }
+        },LinearLayout.LayoutParams(-1,dp(48)))
+        panel.addView(Button(this).apply {
+            text = "TEST I/O: " + audioRouteNames[audioRouteTest]
+            setOnClickListener {
+                AlertDialog.Builder(this@MainActivity).setTitle("TEST I/O — usa TEST FX F per il confronto")
+                    .setSingleChoiceItems(audioRouteNames,audioRouteTest) { dialog, choice ->
+                        selectAudioRoute(choice)
+                        text = "TEST I/O: " + audioRouteNames[choice]
                         dialog.dismiss()
                     }.setNegativeButton("ANNULLA",null).show()
             }

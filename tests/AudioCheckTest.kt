@@ -162,5 +162,17 @@ fun main() {
     phase.setLimiterTestMode(8)
     runPhase(0f);val baseDirect=phase.rawTapMs()
     runPhase(40f);check(abs(phase.rawTapMs()-baseDirect-40f)<0.1f)
-    println("PASS: matched MID+HIGH magnitude, phase simplification, single-band preservation, fader and prior diagnostics")
+    // Native mono frame adaptation and dual-mono return preserve sample count,
+    // signed full-scale extremes and the average of both stereo channels.
+    val routeStereo=shortArrayOf(32767,32767,-32768,-32768,12000,-4000,-5000,7000)
+    val routeMono=ShortArray(4)
+    val routeDual=ShortArray(8)
+    StereoFxProcessor.downmix(routeStereo,routeMono,4)
+    check(routeMono.contentEquals(shortArrayOf(32767,-32768,4000,1000)))
+    StereoFxProcessor.expandMono(routeMono,routeDual,4)
+    check(routeDual.contentEquals(shortArrayOf(32767,32767,-32768,-32768,4000,4000,1000,1000)))
+    val roundTrip=ShortArray(4)
+    StereoFxProcessor.downmix(routeDual,roundTrip,4)
+    check(roundTrip.contentEquals(routeMono))
+    println("PASS: native mono adapter, dual mono averaging, phase response and prior diagnostics")
 }

@@ -40,6 +40,12 @@ internal class StereoFxProcessor(private val sampleRate: Int, private val blockF
             require(shortCount >= 0 && shortCount % 2 == 0)
             return shortCount / 2
         }
+        fun expandMono(input: ShortArray, output: ShortArray, count: Int) {
+            require(count in 0..input.size && count*2 <= output.size)
+            for(i in 0 until count) {
+                output[2*i]=input[i]; output[2*i+1]=input[i]
+            }
+        }
         fun downmix(input: ShortArray, output: ShortArray, count: Int) {
             require(count in 0..output.size && count * 2 <= input.size)
             for (i in 0 until count)
