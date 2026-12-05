@@ -16,7 +16,7 @@ import kotlin.math.pow
  * replaces the audible parallel-comb character of the previous experiment.
  * Input and output all-pass diffusion soften the onset and merge the late tail.
  */
-internal class SchroederReverb(private val sampleRate: Int, private val legacySpectralCleanup: Boolean = false, private val sendToneV10: Boolean = false, private val historicalSelectableSend: Boolean = false, private val historicalVoicing1174: Boolean = false, private val isolateHistoricalMemory: Boolean = false, private val restored1506Audio: Boolean = false) {
+internal class SchroederReverb(private val sampleRate: Int, private val legacySpectralCleanup: Boolean = false, private val sendToneV10: Boolean = false, private val historicalSelectableSend: Boolean = false, private val historicalVoicing1174: Boolean = false, private val isolateHistoricalMemory: Boolean = false, private val restored1506Audio: Boolean = false, private val restored1404Audio: Boolean = false) {
     // Experimental SEND tone: two stable, topology-preserving Butterworth
     // sections. The wet return alone is filtered; the delay loop never sees TONE.
     internal class SendTone(private val rate: Int) {
@@ -628,6 +628,10 @@ internal class SchroederReverb(private val sampleRate: Int, private val legacySp
             0 -> 14000f + tone * 4000f
             1 -> 6500f + tone * 8000f
             else -> 700f + tone * 6000f
+        } else if (restored1404Audio) when (mode) {
+            0 -> 15000f + tone * 3000f
+            1 -> 8000f + tone * 7500f
+            else -> 4200f + tone * 7800f
         } else when (mode) {
             // SHORT remains bright, but has enough cutoff range to make the
             // whole TONE travel clearly useful without changing its midpoint.
@@ -645,7 +649,9 @@ internal class SchroederReverb(private val sampleRate: Int, private val legacySp
         // The first repeat stays more open than the recirculating feedback.
         // Apply the progressive TONE curve only inside the regeneration path.
         // The first audible beat-locked tap keeps Build 1404's exact filter.
-        val delayFeedbackToneHz = if (historicalVoicing1174) delayToneHz else when (mode) {
+        val delayFeedbackToneHz = if (historicalVoicing1174) delayToneHz else if (restored1404Audio) {
+            if (mode == 2) 1300f + tone * 6500f else delayToneHz
+        } else when (mode) {
             0 -> 15000f + toneResponse * 3000f
             1 -> 8000f + toneResponse * 7500f
             else -> 1300f + toneResponse * 6500f
@@ -1075,7 +1081,7 @@ internal class SchroederReverb(private val sampleRate: Int, private val legacySp
                 // spectral shaping remains available only for explicit A/B tests.
                 delayRegeneration[safeWriteIndex] = if (legacySpectralCleanup) {
                     cleanRegeneration + presenceBlend * (filteredRegeneration - cleanRegeneration)
-                } else if (restored1506Audio) cleanRegeneration else feedbackContribution
+                } else if (restored1404Audio) feedbackContribution else if (restored1506Audio) cleanRegeneration else feedbackContribution
                 delayRegenerationEpoch[safeWriteIndex] = feedbackEpoch
                 if (observingAudio) observedRegenPeak = maxOf(observedRegenPeak, abs(delayRegeneration[safeWriteIndex]))
             } else {
@@ -1155,8 +1161,8 @@ internal class SchroederReverb(private val sampleRate: Int, private val legacySp
             // modulation, no change to the regeneration coefficient and no
             // additional audio latency. Use headroom below the final clamp
             // so loud repeats do not repeatedly hit the hard boundary.
-            if (sendToneV10) {
-                // Build 1501 return limiter: exact original threshold and recovery.
+            if (sendToneV10 || restored1404Audio) {
+                // Build 1404/1501 return limiter: exact original threshold and recovery.
                 // Keep 1523 return calibration, feedback, delay taps and SEND TONE.
                 val delayTargetGain = if (delayMagnitude > 0.90f) 0.90f / delayMagnitude else 1f
                 delayLimiter = if (delayTargetGain < delayLimiter) delayTargetGain
