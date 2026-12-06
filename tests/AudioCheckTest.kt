@@ -195,5 +195,24 @@ fun main() {
     }
     check(firstHistoricalImpulse(48f)==48)
     check(firstHistoricalImpulse(96f)==96)
-    println("PASS: historical audio follows external phase coordinates, native mono adapter and prior diagnostics")
+    // The local audition aligns exact PCM across block boundaries, never
+    // touches live samples, and uses one common gain for all three variants.
+    val aud=DiagnosticAudition(48000,2,3)
+    val d0=shortArrayOf(100,200,300,400,500,600)
+    val w0=shortArrayOf(1000,-1000,2000,-2000,3000,-3000)
+    val d1=shortArrayOf(700,800,900,1000)
+    val w1=shortArrayOf(4000,-4000,5000,-5000)
+    check(!aud.offer(d0,w0,3))
+    check(aud.offer(d1,w1,2))
+    check(aud.render(0,false).contentEquals(shortArrayOf(500,600,700,800,900,1000)))
+    check(aud.render(1,false).contentEquals(shortArrayOf(1000,-1000,2000,-2000,3000,-3000)))
+    check(aud.render(2,false).contentEquals(shortArrayOf(1500,-400,2700,-1200,3900,-2000)))
+    val loudAud=DiagnosticAudition(48000,0,1)
+    val loudPcm=shortArrayOf(30000,-30000)
+    check(loudAud.offer(loudPcm,loudPcm,1))
+    check(loudAud.commonGain()<1.0)
+    check(abs(loudAud.render(2,false)[0].toInt())<=30146)
+    check(loudAud.render(3,false).contentEquals(loudPcm))
+    check(abs(loudAud.render(2,false)[0].toInt()-2*loudAud.render(1,false)[0].toInt())<=1)
+    println("PASS: local dry/wet audition alignment and common headroom; historical audio and prior diagnostics")
 }

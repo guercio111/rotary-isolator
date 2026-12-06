@@ -2995,6 +2995,24 @@ class MainActivity : Activity() {
                                 outputFramesWritten += (if(nativeMono) n else StereoFxProcessor.frames(n)).toLong()
                             }
 
+                            auditionPending?.let { sample ->
+                                val valid = blockLimiterTest==9 && routeLabel=="I STEREO" && delayOn && !reverbOn &&
+                                    fxOutputLatencyMs.isFinite() &&
+                                    kotlin.math.abs(fxOutputLatencyMs*sampleRate/1000f-sample.lagFrames)<sampleRate*0.01f &&
+                                    sample.key==auditionKey()
+                                if (!valid) {
+                                    if(auditionPending===sample) {
+                                        auditionPending=null
+                                        handler.post { Toast.makeText(this,"Confronto interrotto: impostazioni o latenza cambiate.",Toast.LENGTH_LONG).show() }
+                                    }
+                                } else if(sample.offer(stereoBuffer,wetBuffer,count)) {
+                                    if(auditionPending===sample) {
+                                        auditionReady=sample
+                                        auditionPending=null
+                                        handler.post { Toast.makeText(this,"Confronto pronto. Metti Morphe in pausa e apri ASCOLTA CONFRONTO.",Toast.LENGTH_LONG).show() }
+                                    }
+                                }
+                            }
                             if (observeAudio) {
                                 audioCheck.offer(stereoBuffer, wetBuffer, count, fxOutputLatencyMs,
                                     blockDivision, blockMode, blockBpm, delayFeedbackPercent, delayTonePercent,
@@ -3125,6 +3143,7 @@ class MainActivity : Activity() {
     // release either object while the capture worker may still be using it.
     // Cleanup runs off the UI thread and completes only after the worker exits.
     private fun releaseCaptureIoOnly() {
+        auditionPending = null
         captureRunning = false
 
         // A cleanup worker already owns the detached streams. Do not release them twice.
@@ -3447,6 +3466,82 @@ class MainActivity : Activity() {
             }
         }
     }
+    @Volatile private var auditionPending: DiagnosticAudition? = null
+    @Volatile private var auditionReady: DiagnosticAudition? = null
+    private var auditionPlayer: android.media.AudioTrack? = null
+    private var auditionMutedTrack: android.media.AudioTrack? = null
+    private fun auditionKey() = "$delayDivision/$delayMode/$historicalFxBands/$delayMix/$delayFeedbackPercent/$delayTonePercent/$delayManualMode/$fxLatencyEpoch"
+    private fun beginAuditionCapture() {
+        val latency=fxOutputLatencyMs
+        if(!captureRunning || limiterTestMode!=9 || audioRouteTest!=0 || !delayOn || reverbOn ||
+            !latency.isFinite() || latency<0f || latency>2000f) {
+            Toast.makeText(this,"Serve Delay L attivo, STEREO, Reverb OFF e latenza calibrata.",Toast.LENGTH_LONG).show()
+            return
+        }
+        if(auditionPending!=null) {
+            Toast.makeText(this,"Registrazione gia in corso.",Toast.LENGTH_SHORT).show()
+            return
+        }
+        auditionReady=null
+        auditionPending=DiagnosticAudition(48000,(latency*48f).roundToInt(),480000,auditionKey())
+        Toast.makeText(this,"Registrazione 10 secondi. Lascia Morphe e Delay attivi, non cambiare i controlli.",Toast.LENGTH_LONG).show()
+    }
+    private fun stopAuditionPlayback() {
+        val player=auditionPlayer
+        auditionPlayer=null
+        try { player?.stop() } catch (_:Throwable) {}
+        try { player?.release() } catch (_:Throwable) {}
+        val muted=auditionMutedTrack
+        auditionMutedTrack=null
+        try { muted?.setVolume(1f) } catch (_:Throwable) {}
+    }
+    private fun playAudition(sample:DiagnosticAudition,kind:Int) {
+        stopAuditionPlayback()
+        try {
+            val pcm=sample.render(kind)
+            val player=android.media.AudioTrack.Builder()
+                .setAudioAttributes(android.media.AudioAttributes.Builder()
+                    .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC).build())
+                .setAudioFormat(android.media.AudioFormat.Builder()
+                    .setEncoding(android.media.AudioFormat.ENCODING_PCM_16BIT)
+                    .setSampleRate(sample.rate)
+                    .setChannelMask(android.media.AudioFormat.CHANNEL_OUT_STEREO).build())
+                .setBufferSizeInBytes(pcm.size*2)
+                .setTransferMode(android.media.AudioTrack.MODE_STATIC)
+                .build()
+            auditionPlayer=player
+            check(player.write(pcm,0,pcm.size)==pcm.size) {"Scrittura PCM incompleta"}
+            check(player.state==android.media.AudioTrack.STATE_INITIALIZED)
+            // Exclude the live wet stream only during audition; its DSP continues.
+            // User pauses Morphe to isolate the locally recorded signals.
+            auditionMutedTrack=captureTrack
+            auditionMutedTrack?.setVolume(0f)
+            player.play()
+        } catch(t:Throwable) {
+            stopAuditionPlayback()
+            Toast.makeText(this,"Ascolto non riuscito: "+(t.message ?: "AudioTrack"),Toast.LENGTH_LONG).show()
+        }
+    }
+    private fun showAudition() {
+        val sample=auditionReady
+        if(sample==null) {
+            Toast.makeText(this,if(auditionPending!=null) "Registrazione in corso." else "Registra prima il confronto.",Toast.LENGTH_LONG).show()
+            return
+        }
+        val panel=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL;setPadding(dp(18),dp(10),dp(18),dp(10)) }
+        panel.addView(TextView(this).apply {
+            text="Prima metti Morphe in pausa. Stesso estratto, WET reale prima del mixer e somma stimata. DRY, WET e SOMMA hanno lo stesso margine fisso anti-clipping. WET ORIGINALE usa il livello PCM senza attenuazione."
+        })
+        val names=arrayOf("DRY SOLO","WET SOLO","DRY + WET (SOMMA STIMATA)","WET ORIGINALE")
+        names.forEachIndexed { index,name ->
+            panel.addView(Button(this).apply {text=name;setOnClickListener{playAudition(sample,index)}})
+        }
+        panel.addView(Button(this).apply {text="STOP";setOnClickListener{stopAuditionPlayback()}})
+        val dlg=AlertDialog.Builder(this).setTitle("CONFRONTO AUDIO L").setView(panel).setPositiveButton("CHIUDI",null).create()
+        dlg.setOnDismissListener { stopAuditionPlayback() }
+        dlg.show()
+    }
     @Volatile private var activeAudioCheck: AudioCheck? = null
     private fun showAudioCheck() {
         val content = TextView(this).apply {
@@ -3526,6 +3621,14 @@ class MainActivity : Activity() {
             text = "LEGGI / COPIA AUDIO CHECK"
             setOnClickListener { showAudioCheck() }
         },LinearLayout.LayoutParams(-1,dp(44)))
+        panel.addView(Button(this).apply {
+            text = "REGISTRA CONFRONTO L (10 s)"
+            setOnClickListener { beginAuditionCapture() }
+        },LinearLayout.LayoutParams(-1,dp(48)))
+        panel.addView(Button(this).apply {
+            text = "ASCOLTA CONFRONTO L"
+            setOnClickListener { showAudition() }
+        },LinearLayout.LayoutParams(-1,dp(48)))
         val defaultsRow=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(8),dp(6),dp(8),dp(4))}
         defaultsRow.addView(label("DEFAULT SETTINGS ALL'AVVIO",13f,Color.WHITE),LinearLayout.LayoutParams(0,dp(46),1f))
         val defaultsSwitch=Switch(this).apply{
@@ -3592,6 +3695,8 @@ class MainActivity : Activity() {
     }
     private fun fmt(v:Float)="%.1f".format(v)
     override fun onDestroy(){
+        auditionPending=null
+        stopAuditionPlayback()
         if (captureProjection != null || captureNeeded()) {
             captureDiag("ACTIVITY onDestroy; projectionPresent=${captureProjection != null} captureRunning=$captureRunning needed=${captureNeeded()} finishing=$isFinishing changingConfig=$isChangingConfigurations taskId=$taskId config=${captureConfigSummary()}")
         }

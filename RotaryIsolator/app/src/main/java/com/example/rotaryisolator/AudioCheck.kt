@@ -151,3 +151,59 @@ internal class AudioCheck(private val rate: Int) : AutoCloseable {
         }
     }
 }
+
+
+/** One local, finite audition of the exact outgoing PCM and captured dry.
+ * Match dry at t with wet generated at t-lag, using the existing latency
+ * estimate. Not a recording of AudioFlinger or the physical speaker mix.
+ * The capture thread only copies samples. No DSP, gain or tap is modified.
+ */
+internal class DiagnosticAudition(val rate:Int, val lagFrames:Int, val totalFrames:Int, val key:String="") {
+    init { require(rate>0 && lagFrames in 0..rate*2 && totalFrames>0) }
+    private val ring=ShortArray(maxOf(1,lagFrames)*2)
+    private val dry=ShortArray(totalFrames*2)
+    private val wet=ShortArray(totalFrames*2)
+    private var cursor=0
+    private var warm=0
+    private var recorded=0
+    fun offer(input:ShortArray,output:ShortArray,count:Int):Boolean {
+        require(count>=0 && count*2<=input.size && count*2<=output.size)
+        for(i in 0 until count) {
+            if(recorded==totalFrames) break
+            if(warm>=lagFrames) {
+                val j=recorded*2
+                dry[j]=input[i*2];dry[j+1]=input[i*2+1]
+                wet[j]=if(lagFrames==0) output[i*2] else ring[cursor*2]
+                wet[j+1]=if(lagFrames==0) output[i*2+1] else ring[cursor*2+1]
+                recorded++
+            }
+            if(lagFrames>0) {
+                ring[cursor*2]=output[i*2];ring[cursor*2+1]=output[i*2+1]
+                if(++cursor==lagFrames) cursor=0
+                if(warm<lagFrames) warm++
+            }
+        }
+        return recorded==totalFrames
+    }
+    fun commonGain():Double {
+        check(recorded==totalFrames)
+        var peak=1
+        for(i in dry.indices) peak=maxOf(peak,abs(dry[i].toInt()),abs(wet[i].toInt()),abs(dry[i].toInt()+wet[i].toInt()))
+        return minOf(1.0,32767.0*0.92/peak)
+    }
+    // 0=DRY, 1=WET, 2=linear sum. All three share the same fixed gain.
+    // 3=WET at original PCM level as a separate loudness control.
+    // Short, identical boundary fades only; never filter or limit the excerpt.
+    fun render(kind:Int,edgeFade:Boolean=true):ShortArray {
+        require(kind in 0..3)
+        val gain=if(kind==3) 1.0 else commonGain()
+        check(recorded==totalFrames)
+        val fade=maxOf(1,rate/200)
+        return ShortArray(dry.size){i ->
+            val x=when(kind){0->dry[i].toInt();1,3->wet[i].toInt();else->dry[i].toInt()+wet[i].toInt()}
+            val frame=i/2
+            val env=if(edgeFade) minOf(1.0,frame.toDouble()/fade,(totalFrames-1-frame).toDouble()/fade) else 1.0
+            (x*gain*env).roundToInt().coerceIn(-32768,32767).toShort()
+        }
+    }
+}
