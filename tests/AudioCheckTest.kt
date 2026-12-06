@@ -183,6 +183,8 @@ fun main() {
     runPhase(40f);check(abs(phase.rawTapMs()-baseHistorical-40f)<0.1f)
     phase.setLimiterTestMode(11)
     runPhase(40f);check(abs(phase.rawTapMs()-baseHistorical-40f)<0.1f)
+    phase.setLimiterTestMode(12)
+    runPhase(40f);check(abs(phase.rawTapMs()-baseHistorical-40f)<0.1f)
     // Direct impulse: after silent warmup, an external fixed tap changes
     // the first nonzero sample by exactly the difference in requested ages.
     fun firstHistoricalImpulse(age:Float, pad:Boolean=false):Int {
@@ -220,6 +222,12 @@ fun main() {
         repeat(10){tick()};val n=out.last().toInt()
         check(abs(n-2*m)<=2 || (abs(n)<=29491 && engine.observedSafetySamples>0))
         check(engine.observedMinGain>0.999f)
+        engine.extraMakeupTest=true
+        repeat(10){tick()};val o=out.last().toInt()
+        check(abs(o-n*1.4125375f)<=4f || (abs(o)<=29491 && engine.observedSafetySamples>0))
+        check(engine.observedMinGain>0.999f)
+        engine.extraMakeupTest=false
+        repeat(10){tick()};check(abs(out.last().toInt()-n)<=2)
         engine.makeupTest=false; engine.headroomTest=false
         repeat(10){tick()};check(abs(out.last().toInt()-l)<=2)
         return Triple(l,gain,m)
