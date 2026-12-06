@@ -119,6 +119,8 @@ internal class StereoFxProcessor(private val sampleRate: Int, private val blockF
             if(request !== lastProbeRequest || (request?.bufferProbe==true && hl.readProbe==null)) {
                 hl.readProbe=if(request?.bufferProbe==true) BufferReadProbe(sampleRate*34) else null
                 hr.readProbe=if(request?.bufferProbe==true) BufferReadProbe(sampleRate*34) else null
+                hl.feedbackProbe=request?.feedbackLeft
+                hr.feedbackProbe=request?.feedbackRight
                 lastProbeRequest=request
             }
             if (resetNow || previousRawMode !in 9..12) { hl.requestDelayReset(); hr.requestDelayReset() }
@@ -325,6 +327,7 @@ internal class Historical1404Audio(private val sampleRate: Int) {
     var stageProbe: FloatArray? = null
     var stageProbeUpstream = false
     var readProbe: BufferReadProbe? = null
+    var feedbackProbe: FeedbackReadProbe? = null
     // N restores 6.02 dB AFTER the historical limiter, leaving 6 dB net pad.
     // The existing final PCM safety ceiling stays active.
     var makeupTest = false
@@ -1041,6 +1044,7 @@ internal class Historical1404Audio(private val sampleRate: Int) {
                 probe.read(newOutputPosition,source,newOutputTap,probeStages,i*5)
             }
             var probeInput=0f
+            val fbProbe=feedbackProbe
             val oldTapGain: Float
             val newTapGain: Float
             // Use an overlapping, complementary crossfade for division changes.
@@ -1098,9 +1102,14 @@ internal class Historical1404Audio(private val sampleRate: Int) {
                 // feedback write; the return limiter remains the final safety boundary.
                 delayBuffer[safeWriteIndex] =
                     delayInput * smoothedDelayInputGain + feedbackContribution
-                if(probe!=null) probeInput=delayInput * smoothedDelayInputGain
+                if(probe!=null || fbProbe!=null) probeInput=delayInput * smoothedDelayInputGain
             }
             if(probe!=null) probe.write(probeInput)
+            if(fbProbe!=null && probeStages!=null) {
+                fbProbe.tick(probeInput,newOutputPosition,trace?.feedbackOld?.get(i) ?: delayTransitionFromSamples,
+                    trace?.feedbackNext?.get(i) ?: delayTransitionToSamples,transitionBlend,
+                    if(delayEnabled) smoothedDelayFeedback else 0f,smoothedDelayFeedbackToneAlpha,newOutputTap,probeStages,i*5)
+            }
             delayWriteIndex = if (safeWriteIndex + 1 >= delayBuffer.size) 0 else safeWriteIndex + 1
             // Effect switches use the existing smoothed send levels as a short
             // output fade. A hard gate here creates an abrupt waveform discontinuity
@@ -1169,7 +1178,7 @@ internal class Historical1404Audio(private val sampleRate: Int) {
             if(abs(combinedReturn)>0.90f) observedSafetySamples++
             val safe = combinedReturn.coerceIn(-0.90f, 0.90f)
             stageProbe?.let { stages ->
-                if(readProbe!=null) { /* already sampled at the actual read head */ }
+                if(readProbe!=null || feedbackProbe!=null) { /* already sampled at the actual read head */ }
                 else if(stageProbeUpstream) {
                     val j=i*5
                     stages[j]=source
@@ -1193,13 +1202,16 @@ internal class Historical1404Audio(private val sampleRate: Int) {
 // Passive comparison of one exact stereo excerpt. Stages are captured at the
 // existing DSP boundaries, no altered output, no latency estimate or dry mix.
 // All playback variants share the same RMS, limited by the highest crest factor.
-internal class ReturnStageAudition(val rate:Int,val totalFrames:Int,val key:String="",val upstream:Boolean=false,val bufferProbe:Boolean=false) {
-    init { require(rate>0 && totalFrames>0) }
+internal class ReturnStageAudition(val rate:Int,val totalFrames:Int,val key:String="",val upstream:Boolean=false,val bufferProbe:Boolean=false,val feedbackTest:Boolean=false) {
+    init { require(rate>0 && totalFrames>0 && (!feedbackTest || upstream && !bufferProbe)) }
+    // Allocate on capture request (UI), not the realtime processing thread.
+    val feedbackLeft=if(feedbackTest) FeedbackReadProbe(rate*34) else null
+    val feedbackRight=if(feedbackTest) FeedbackReadProbe(rate*34) else null
     private val stride=if(upstream) 5 else 3
     val variants=if(upstream) 5 else 4
     private val data=FloatArray(totalFrames*2*stride)
     private var frames=0
-    private var warmup=if(bufferProbe) rate*18 else 0
+    private var warmup=if(feedbackTest) rate*40 else if(bufferProbe) rate*18 else 0
     fun offer(left:FloatArray,right:FloatArray,count:Int):Boolean {
         require(count>=0 && count*stride<=left.size && count*stride<=right.size)
         val skip=minOf(warmup,count);warmup-=skip
@@ -1252,6 +1264,10 @@ internal class ReturnStageAudition(val rate:Int,val totalFrames:Int,val key:Stri
         return longArrayOf(limited,actualClip,nClip,oClip)
     }
     fun summary():String {
+        if(feedbackTest) {
+            check(frames==totalFrames)
+            return "1-4 circuiti indipendenti LONG, stessa sorgente, guadagno feedback e lettura udibile. Cambiano solo coordinate e filtro della rigenerazione. 5 buffer reale, con storia precedente. Il feedback fisso usa il periodo all'inizio della prova."
+        }
         if(bufferProbe) {
             check(frames==totalFrames)
             return "1 sorgente; 2-4 buffer indipendente senza feedback; 5 buffer reale con feedback. Nessuna modifica al percorso audio. Il ritardo fisso e quello mobile possono riprodurre punti diversi del brano."
@@ -1301,5 +1317,41 @@ internal class BufferReadProbe(size:Int) {
         stages[j+2]=ring[Math.floorMod(writeIndex-nearest,ring.size)]
         stages[j+3]=ring[a]+(ring[b]-ring[a])*fraction
         stages[j+4]=actual
+    }
+}
+
+// Factorial test of feedback coordinates and feedback filtering. The four
+// private rings never feed production audio. Same live SEND, coefficient and
+// audible tap for every lane. LONG only: no DUB-specific feedback coloration.
+internal class FeedbackReadProbe(private val size:Int) {
+    init { require(size>=4) }
+    private val rings=Array(4){FloatArray(size)}
+    private val filter=FloatArray(4)
+    private var write=0
+    private var fixed=0f
+    private fun read(ring:FloatArray,delay:Float):Float {
+        val d=delay.coerceIn(1f,(size-2).toFloat())
+        var pos=(write.toDouble()-d.toDouble())%size.toDouble()
+        if(pos<0.0)pos+=size.toDouble()
+        val a=pos.toInt().coerceIn(0,size-1)
+        val b=if(a==size-1)0 else a+1
+        val fraction=(pos-a.toDouble()).toFloat().coerceIn(0f,1f)
+        return ring[a]+(ring[b]-ring[a])*fraction
+    }
+    fun tick(input:Float,audible:Float,old:Float,next:Float,blend:Float,gain:Float,alpha:Float,actual:Float,stages:FloatArray,j:Int) {
+        if(fixed==0f)fixed=next.coerceIn(1f,(size-2).toFloat())
+        val fb=gain.coerceIn(0f,0.90f)
+        for(k in 0..3) {
+            val ring=rings[k]
+            stages[j+k]=read(ring,audible)
+            val delayed=if(k<2)read(ring,fixed) else read(ring,old)*(1f-blend)+read(ring,next)*blend
+            val regen=if(k%2==1) {
+                filter[k]+=alpha*(delayed-filter[k])
+                filter[k]
+            } else delayed
+            ring[write]=input+regen*fb
+        }
+        stages[j+4]=actual
+        if(++write==size)write=0
     }
 }

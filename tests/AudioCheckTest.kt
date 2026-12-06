@@ -262,7 +262,19 @@ fun main() {
     val warmed=ReturnStageAudition(1,1,upstream=true,bufferProbe=true)
     repeat(18){check(!warmed.offer(FloatArray(5){1f},FloatArray(5){1f},1))}
     check(warmed.offer(FloatArray(5){2f},FloatArray(5){2f},1))
-    fun observedPcm(probe:Boolean,upstreamMode:Boolean=false,bufferMode:Boolean=false):ShortArray {
+    val feedbackProbe=FeedbackReadProbe(32)
+    val fbReads=FloatArray(5)
+    for(i in 0..12) {
+        feedbackProbe.tick(if(i==0)1f else 0f,2f,2f,2f,1f,0.5f,1f,0f,fbReads,0)
+        check((0..3).all{k->abs(fbReads[k]-(if(i>=2 && i%2==0) 0.5f.pow(i/2-1) else 0f))<1e-6f})
+    }
+    val filterProbe=FeedbackReadProbe(32)
+    for(i in 0..4)filterProbe.tick(if(i==0)1f else 0f,2f,2f,2f,1f,0.5f,0.5f,0f,fbReads,0)
+    check(abs(fbReads[0]-0.5f)<1e-6f && abs(fbReads[1]-0.25f)<1e-6f)
+    val fbWarmed=ReturnStageAudition(1,1,upstream=true,feedbackTest=true)
+    repeat(40){check(!fbWarmed.offer(FloatArray(5){1f},FloatArray(5){1f},1))}
+    check(fbWarmed.offer(FloatArray(5){2f},FloatArray(5){2f},1))
+    fun observedPcm(probe:Boolean,upstreamMode:Boolean=false,bufferMode:Boolean=false,feedbackMode:Boolean=false):ShortArray {
         val engine=Historical1404Audio(48000)
         val tr=RawTapTrace(1024)
         tr.old.fill(48f);tr.next.fill(48f);tr.blend.fill(1f);tr.feedbackOld.fill(48f);tr.feedbackNext.fill(48f)
@@ -270,6 +282,7 @@ fun main() {
         if(probe) engine.stageProbe=FloatArray(if(upstreamMode) 5120 else 3072)
         engine.stageProbeUpstream=upstreamMode
         if(bufferMode)engine.readProbe=BufferReadProbe(48000*34)
+        if(feedbackMode)engine.feedbackProbe=FeedbackReadProbe(48000*34)
         val inp=ShortArray(1024){i->(20000*sin(i*0.17)).toInt().toShort()};val out=ShortArray(1024)
         repeat(30){engine.process(inp,out,1024,0,50,20,20000,false,false,300,100,120f,true,300,8,500f,false,1,80,50,true,true,true)}
         return out
@@ -277,6 +290,7 @@ fun main() {
     check(observedPcm(true).contentEquals(observedPcm(false)))
     check(observedPcm(true,true).contentEquals(observedPcm(false)))
     check(observedPcm(true,true,true).contentEquals(observedPcm(false)))
+    check(observedPcm(true,true,false,true).contentEquals(observedPcm(false)))
     // The local audition aligns exact PCM across block boundaries, never
     // touches live samples, and uses one common gain for all three variants.
     val aud=DiagnosticAudition(48000,2,3)
