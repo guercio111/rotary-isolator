@@ -17,8 +17,9 @@ internal class StereoFxProcessor(private val sampleRate: Int, private val blockF
     private var historicalRight: Historical1404Audio? = null
     // Only populated during an explicit, finite diagnostic capture.
     var stageProbeEnabled = false
-    private val stageLeft = FloatArray(blockFrames*3)
-    private val stageRight = FloatArray(blockFrames*3)
+    var stageProbeUpstream = false
+    private val stageLeft = FloatArray(blockFrames*5)
+    private val stageRight = FloatArray(blockFrames*5)
     fun offerReturnStages(probe: ReturnStageAudition,count:Int):Boolean = probe.offer(stageLeft,stageRight,count)
     private var rawKey = -1
     private var rawWasActive = false
@@ -111,6 +112,7 @@ internal class StereoFxProcessor(private val sampleRate: Int, private val blockF
             hl.sharedTrace = rawTrace; hr.sharedTrace = rawTrace
             hl.stageProbe = if(stageProbeEnabled) stageLeft else null
             hr.stageProbe = if(stageProbeEnabled) stageRight else null
+            hl.stageProbeUpstream = stageProbeUpstream; hr.stageProbeUpstream = stageProbeUpstream
             if (resetNow || previousRawMode !in 9..12) { hl.requestDelayReset(); hr.requestDelayReset() }
             hl.headroomTest = testMode >= 10; hr.headroomTest = testMode >= 10
             hl.makeupTest = testMode >= 11; hr.makeupTest = testMode >= 11
@@ -313,6 +315,7 @@ internal class Historical1404Audio(private val sampleRate: Int) {
     // Preserve the ring and timing when toggling; a 5 ms ramp avoids clicks.
     var headroomTest = false
     var stageProbe: FloatArray? = null
+    var stageProbeUpstream = false
     // N restores 6.02 dB AFTER the historical limiter, leaving 6 dB net pad.
     // The existing final PCM safety ceiling stays active.
     var makeupTest = false
@@ -1150,10 +1153,19 @@ internal class Historical1404Audio(private val sampleRate: Int) {
             if(abs(combinedReturn)>0.90f) observedSafetySamples++
             val safe = combinedReturn.coerceIn(-0.90f, 0.90f)
             stageProbe?.let { stages ->
-                val j=i*3
-                stages[j]=delayReturn
-                stages[j+1]=delayReturn*delayLimiter
-                stages[j+2]=combinedReturn
+                if(stageProbeUpstream) {
+                    val j=i*5
+                    stages[j]=source
+                    stages[j+1]=x
+                    stages[j+2]=newOutputTap
+                    stages[j+3]=delayed
+                    stages[j+4]=delayToneState
+                } else {
+                    val j=i*3
+                    stages[j]=delayReturn
+                    stages[j+1]=delayReturn*delayLimiter
+                    stages[j+2]=combinedReturn
+                }
             }
             output[i] = (safe * 32767f).toInt().coerceIn(-32768, 32767).toShort()
         }
@@ -1164,21 +1176,24 @@ internal class Historical1404Audio(private val sampleRate: Int) {
 // Passive comparison of one exact stereo excerpt. Stages are captured at the
 // existing DSP boundaries, no altered output, no latency estimate or dry mix.
 // All playback variants share the same RMS, limited by the highest crest factor.
-internal class ReturnStageAudition(val rate:Int,val totalFrames:Int,val key:String="") {
+internal class ReturnStageAudition(val rate:Int,val totalFrames:Int,val key:String="",val upstream:Boolean=false) {
     init { require(rate>0 && totalFrames>0) }
-    private val data=FloatArray(totalFrames*2*3)
+    private val stride=if(upstream) 5 else 3
+    val variants=if(upstream) 5 else 4
+    private val data=FloatArray(totalFrames*2*stride)
     private var frames=0
     fun offer(left:FloatArray,right:FloatArray,count:Int):Boolean {
-        require(count>=0 && count*3<=left.size && count*3<=right.size)
+        require(count>=0 && count*stride<=left.size && count*stride<=right.size)
         for(i in 0 until minOf(count,totalFrames-frames)) {
-            val src=i*3; val dst=frames*6
-            for(j in 0..2) { data[dst+j]=left[src+j];data[dst+3+j]=right[src+j] }
+            val src=i*stride; val dst=frames*stride*2
+            for(j in 0 until stride) { data[dst+j]=left[src+j];data[dst+stride+j]=right[src+j] }
             frames++
         }
         return frames==totalFrames
     }
     private fun sample(i:Int,kind:Int):Float {
-        val x=data[i*3+minOf(kind,2)]
+        if(upstream) return data[i*stride+kind]
+        val x=data[i*stride+minOf(kind,2)]
         return if(kind==3) x.coerceIn(-0.90f,0.90f) else x
     }
     private fun stats(kind:Int):Pair<Double,Double> {
@@ -1191,13 +1206,13 @@ internal class ReturnStageAudition(val rate:Int,val totalFrames:Int,val key:Stri
     }
     fun gains():DoubleArray {
         check(frames==totalFrames)
-        val st=Array(4){stats(it)}
+        val st=Array(variants){stats(it)}
         var target=0.18
         for((rms,peak) in st) if(peak>1e-8) target=minOf(target,0.85*rms/peak)
-        return DoubleArray(4){i-> if(st[i].first>1e-8) target/st[i].first else 0.0}
+        return DoubleArray(variants){i-> if(st[i].first>1e-8) target/st[i].first else 0.0}
     }
     fun render(kind:Int,edgeFade:Boolean=true):ShortArray {
-        require(kind in 0..3); val g=gains()[kind];val fade=maxOf(1,rate/200)
+        require(kind in 0 until variants); val g=gains()[kind];val fade=maxOf(1,rate/200)
         return ShortArray(totalFrames*2){i->
             val frame=i/2
             val env=if(edgeFade) minOf(1.0,frame.toDouble()/fade,(totalFrames-1-frame).toDouble()/fade) else 1.0
@@ -1205,7 +1220,7 @@ internal class ReturnStageAudition(val rate:Int,val totalFrames:Int,val key:Stri
         }
     }
     fun counts():LongArray {
-        check(frames==totalFrames)
+        check(frames==totalFrames && !upstream)
         var limited=0L;var actualClip=0L;var nClip=0L;var oClip=0L
         val oGain=(2.0*10.0.pow(3.0/20.0)).toFloat()
         for(i in 0 until totalFrames*2) {
@@ -1218,6 +1233,17 @@ internal class ReturnStageAudition(val rate:Int,val totalFrames:Int,val key:Stri
         return longArrayOf(limited,actualClip,nClip,oClip)
     }
     fun summary():String {
+        if(upstream) {
+            check(frames==totalFrames)
+            var delta=0.0;var raw=0.0;var changed=0L
+            for(i in 0 until totalFrames*2) {
+                val a=sample(i,2).toDouble();val b=sample(i,3).toDouble()
+                val d=a-b;delta+=d*d;raw+=a*a
+                if(abs(d)>1e-5) changed++
+            }
+            val ratio=if(raw>1e-12) sqrt(delta/raw) else 0.0
+            return java.lang.String.format(java.util.Locale.US,"Lettura singola vs miscela: differenza RMS %.2f%%, campioni diversi %.2f%%.\\nSorgente e SEND sono contemporanei; il buffer contiene audio precedente.",ratio*100,changed*100.0/(totalFrames*2)).replace("\\n","\n")
+        }
         val c=counts();val denom=totalFrames*2.0
         val peaks=Array(4){stats(it).second}
         return java.lang.String.format(java.util.Locale.US,

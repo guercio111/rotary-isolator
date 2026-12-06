@@ -244,17 +244,26 @@ fun main() {
     val stageRms=(0..3).map{k->sqrt(stages.render(k,false).map{it.toDouble()*it}.average())}
     check(stageRms.maxOrNull()!!-stageRms.minOrNull()!!<2.0)
     check((0..3).all{k->stages.render(k,false).all{abs(it.toInt())<=27853}})
-    fun observedPcm(probe:Boolean):ShortArray {
+    val upstream=ReturnStageAudition(48000,2,upstream=true)
+    check(upstream.offer(floatArrayOf(0.1f,0.2f,0.3f,0.4f,0.5f,0.3f,0.2f,0.1f,0.4f,0.5f),floatArrayOf(-0.1f,-0.2f,-0.3f,-0.4f,-0.5f,-0.3f,-0.2f,-0.1f,-0.4f,-0.5f),2))
+    check(upstream.variants==5)
+    check(upstream.render(0,false).contentEquals(upstream.render(2,false).reversedArray().map{(-it).toShort()}.toShortArray()))
+    val upstreamRms=(0..4).map{k->sqrt(upstream.render(k,false).map{it.toDouble()*it}.average())}
+    check(upstreamRms.maxOrNull()!!-upstreamRms.minOrNull()!!<2.0)
+    check(upstream.summary().contains("campioni diversi 100.00%"))
+    fun observedPcm(probe:Boolean,upstreamMode:Boolean=false):ShortArray {
         val engine=Historical1404Audio(48000)
         val tr=RawTapTrace(1024)
         tr.old.fill(48f);tr.next.fill(48f);tr.blend.fill(1f);tr.feedbackOld.fill(48f);tr.feedbackNext.fill(48f)
         engine.sharedTrace=tr;engine.headroomTest=true;engine.makeupTest=true;engine.extraMakeupTest=true
-        if(probe) engine.stageProbe=FloatArray(3072)
+        if(probe) engine.stageProbe=FloatArray(if(upstreamMode) 5120 else 3072)
+        engine.stageProbeUpstream=upstreamMode
         val inp=ShortArray(1024){i->(20000*sin(i*0.17)).toInt().toShort()};val out=ShortArray(1024)
         repeat(30){engine.process(inp,out,1024,0,50,20,20000,false,false,300,100,120f,true,300,8,500f,false,1,80,50,true,true,true)}
         return out
     }
     check(observedPcm(true).contentEquals(observedPcm(false)))
+    check(observedPcm(true,true).contentEquals(observedPcm(false)))
     // The local audition aligns exact PCM across block boundaries, never
     // touches live samples, and uses one common gain for all three variants.
     val aud=DiagnosticAudition(48000,2,3)
