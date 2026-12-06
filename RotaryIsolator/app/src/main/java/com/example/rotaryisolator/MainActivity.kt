@@ -2962,6 +2962,8 @@ class MainActivity : Activity() {
                             val blockLimiterTest = limiterTestMode
                             processor.setLimiterTestMode(blockLimiterTest)
                             processor.beginAudioCheck(observeAudio)
+                            val stageSample=stagePending
+                            processor.stageProbeEnabled=stageSample!=null && blockLimiterTest in 11..12
                             val checkStart = if (observeAudio) System.nanoTime() else 0L
                             processor.process(
                                 stereoBuffer, wetBuffer, count,
@@ -2995,6 +2997,18 @@ class MainActivity : Activity() {
                                 outputFramesWritten += (if(nativeMono) n else StereoFxProcessor.frames(n)).toLong()
                             }
 
+                            stageSample?.let { sample ->
+                                if(stagePending===sample) {
+                                    val valid=blockLimiterTest in 11..12 && routeLabel=="I STEREO" && delayOn && !reverbOn && sample.key==auditionKey()
+                                    if(!valid) {
+                                        stagePending=null
+                                        handler.post { Toast.makeText(this,"Confronto stadi interrotto: impostazioni cambiate.",Toast.LENGTH_LONG).show() }
+                                    } else if(processor.offerReturnStages(sample,count)) {
+                                        stageReady=sample;stagePending=null
+                                        handler.post { Toast.makeText(this,"Stadi pronti. Metti Morphe in pausa e apri ASCOLTA STADI WET.",Toast.LENGTH_LONG).show() }
+                                    }
+                                }
+                            }
                             auditionPending?.let { sample ->
                                 val valid = blockLimiterTest in 9..12 && routeLabel=="I STEREO" && delayOn && !reverbOn &&
                                     fxOutputLatencyMs.isFinite() &&
@@ -3143,6 +3157,7 @@ class MainActivity : Activity() {
     // release either object while the capture worker may still be using it.
     // Cleanup runs off the UI thread and completes only after the worker exits.
     private fun releaseCaptureIoOnly() {
+        stagePending = null
         auditionPending = null
         captureRunning = false
 
@@ -3466,11 +3481,24 @@ class MainActivity : Activity() {
             }
         }
     }
+    @Volatile private var stagePending: ReturnStageAudition? = null
+    @Volatile private var stageReady: ReturnStageAudition? = null
     @Volatile private var auditionPending: DiagnosticAudition? = null
     @Volatile private var auditionReady: DiagnosticAudition? = null
     private var auditionPlayer: android.media.AudioTrack? = null
     private var auditionMutedTrack: android.media.AudioTrack? = null
     private fun auditionKey() = "$delayDivision/$delayMode/$historicalFxBands/$delayMix/$delayFeedbackPercent/$delayTonePercent/$delayManualMode/$fxLatencyEpoch/$limiterTestMode"
+    private fun beginStageCapture() {
+        if(!captureRunning || limiterTestMode !in 11..12 || audioRouteTest!=0 || !delayOn || reverbOn) {
+            Toast.makeText(this,"Serve Delay N oppure O attivo, STEREO, Reverb OFF.",Toast.LENGTH_LONG).show();return
+        }
+        if(stagePending!=null || auditionPending!=null) {
+            Toast.makeText(this,"Registrazione gia in corso.",Toast.LENGTH_SHORT).show();return
+        }
+        stageReady=null
+        stagePending=ReturnStageAudition(48000,240000,auditionKey())
+        Toast.makeText(this,"Registrazione stadi WET 5 secondi. Non cambiare i controlli.",Toast.LENGTH_LONG).show()
+    }
     private fun beginAuditionCapture() {
         val latency=fxOutputLatencyMs
         if(!captureRunning || limiterTestMode !in 9..12 || audioRouteTest!=0 || !delayOn || reverbOn ||
@@ -3478,7 +3506,7 @@ class MainActivity : Activity() {
             Toast.makeText(this,"Serve Delay L, M, N o O attivo, STEREO, Reverb OFF e latenza calibrata.",Toast.LENGTH_LONG).show()
             return
         }
-        if(auditionPending!=null) {
+        if(auditionPending!=null || stagePending!=null) {
             Toast.makeText(this,"Registrazione gia in corso.",Toast.LENGTH_SHORT).show()
             return
         }
@@ -3495,17 +3523,17 @@ class MainActivity : Activity() {
         auditionMutedTrack=null
         try { muted?.setVolume(1f) } catch (_:Throwable) {}
     }
-    private fun playAudition(sample:DiagnosticAudition,kind:Int) {
+    private fun playAudition(sample:DiagnosticAudition,kind:Int) = playAuditionPcm(sample.render(kind),sample.rate)
+    private fun playAuditionPcm(pcm:ShortArray,rate:Int) {
         stopAuditionPlayback()
         try {
-            val pcm=sample.render(kind)
             val player=android.media.AudioTrack.Builder()
                 .setAudioAttributes(android.media.AudioAttributes.Builder()
                     .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
                     .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC).build())
                 .setAudioFormat(android.media.AudioFormat.Builder()
                     .setEncoding(android.media.AudioFormat.ENCODING_PCM_16BIT)
-                    .setSampleRate(sample.rate)
+                    .setSampleRate(rate)
                     .setChannelMask(android.media.AudioFormat.CHANNEL_OUT_STEREO).build())
                 .setBufferSizeInBytes(pcm.size*2)
                 .setTransferMode(android.media.AudioTrack.MODE_STATIC)
@@ -3521,6 +3549,26 @@ class MainActivity : Activity() {
         } catch(t:Throwable) {
             stopAuditionPlayback()
             Toast.makeText(this,"Ascolto non riuscito: "+(t.message ?: "AudioTrack"),Toast.LENGTH_LONG).show()
+        }
+    }
+    private fun showStageAudition() {
+        val sample=stageReady
+        if(sample==null) {
+            Toast.makeText(this,if(stagePending!=null) "Registrazione in corso." else "Registra prima gli stadi WET.",Toast.LENGTH_LONG).show();return
+        }
+        val panel=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL;setPadding(dp(18),dp(10),dp(18),dp(10)) }
+        val report=sample.summary()
+        panel.addView(TextView(this).apply {text="Metti Morphe in pausa. Stesso estratto WET, stesso volume RMS. Nessuna somma con DRY.\n\n"+report})
+        val names=arrayOf("1 PRIMA LIMITER","2 DOPO LIMITER","3 PRIMA TAGLIO FINALE","4 DOPO TAGLIO FINALE")
+        names.forEachIndexed { index,name -> panel.addView(Button(this).apply {text=name;setOnClickListener{playAuditionPcm(sample.render(index),sample.rate)}}) }
+        panel.addView(Button(this).apply {text="STOP";setOnClickListener{stopAuditionPlayback()}})
+        val dlg=AlertDialog.Builder(this).setTitle("STADI WET — VOLUME UGUALE").setView(ScrollView(this).apply{addView(panel)}).setNeutralButton("COPIA RISULTATO",null).setPositiveButton("CHIUDI",null).create()
+        dlg.setOnDismissListener { stopAuditionPlayback() }
+        dlg.show()
+        dlg.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+            val clipboard=getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("FREQUALIZER STADI WET",report))
+            Toast.makeText(this,"Risultato copiato",Toast.LENGTH_SHORT).show()
         }
     }
     private fun showAudition() {
@@ -3629,6 +3677,8 @@ class MainActivity : Activity() {
             text = "ASCOLTA CONFRONTO L/M/N/O"
             setOnClickListener { showAudition() }
         },LinearLayout.LayoutParams(-1,dp(48)))
+        panel.addView(Button(this).apply {text="REGISTRA STADI WET (5 s)";setOnClickListener{beginStageCapture()}},LinearLayout.LayoutParams(-1,dp(48)))
+        panel.addView(Button(this).apply {text="ASCOLTA STADI WET";setOnClickListener{showStageAudition()}},LinearLayout.LayoutParams(-1,dp(48)))
         val defaultsRow=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(8),dp(6),dp(8),dp(4))}
         defaultsRow.addView(label("DEFAULT SETTINGS ALL'AVVIO",13f,Color.WHITE),LinearLayout.LayoutParams(0,dp(46),1f))
         val defaultsSwitch=Switch(this).apply{
@@ -3695,6 +3745,7 @@ class MainActivity : Activity() {
     }
     private fun fmt(v:Float)="%.1f".format(v)
     override fun onDestroy(){
+        stagePending=null
         auditionPending=null
         stopAuditionPlayback()
         if (captureProjection != null || captureNeeded()) {

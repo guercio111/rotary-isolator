@@ -15,6 +15,11 @@ internal class StereoFxProcessor(private val sampleRate: Int, private val blockF
     private var rawCheck: RawSingleTap? = null
     private var historicalLeft: Historical1404Audio? = null
     private var historicalRight: Historical1404Audio? = null
+    // Only populated during an explicit, finite diagnostic capture.
+    var stageProbeEnabled = false
+    private val stageLeft = FloatArray(blockFrames*3)
+    private val stageRight = FloatArray(blockFrames*3)
+    fun offerReturnStages(probe: ReturnStageAudition,count:Int):Boolean = probe.offer(stageLeft,stageRight,count)
     private var rawKey = -1
     private var rawWasActive = false
     private var rawPeak = 0f
@@ -104,6 +109,8 @@ internal class StereoFxProcessor(private val sampleRate: Int, private val blockF
             val hl = historicalLeft ?: Historical1404Audio(sampleRate).also { historicalLeft = it }
             val hr = historicalRight ?: Historical1404Audio(sampleRate).also { historicalRight = it }
             hl.sharedTrace = rawTrace; hr.sharedTrace = rawTrace
+            hl.stageProbe = if(stageProbeEnabled) stageLeft else null
+            hr.stageProbe = if(stageProbeEnabled) stageRight else null
             if (resetNow || previousRawMode !in 9..12) { hl.requestDelayReset(); hr.requestDelayReset() }
             hl.headroomTest = testMode >= 10; hr.headroomTest = testMode >= 10
             hl.makeupTest = testMode >= 11; hr.makeupTest = testMode >= 11
@@ -305,6 +312,7 @@ internal class Historical1404Audio(private val sampleRate: Int) {
     // M: fixed -12.04 dB before the existing delay limiter only. L is unity.
     // Preserve the ring and timing when toggling; a 5 ms ramp avoids clicks.
     var headroomTest = false
+    var stageProbe: FloatArray? = null
     // N restores 6.02 dB AFTER the historical limiter, leaving 6 dB net pad.
     // The existing final PCM safety ceiling stays active.
     var makeupTest = false
@@ -1141,8 +1149,79 @@ internal class Historical1404Audio(private val sampleRate: Int) {
             val combinedReturn = reverbReturn * reverbLimiter + delayReturn * delayLimiter * returnMakeup
             if(abs(combinedReturn)>0.90f) observedSafetySamples++
             val safe = combinedReturn.coerceIn(-0.90f, 0.90f)
+            stageProbe?.let { stages ->
+                val j=i*3
+                stages[j]=delayReturn
+                stages[j+1]=delayReturn*delayLimiter
+                stages[j+2]=combinedReturn
+            }
             output[i] = (safe * 32767f).toInt().coerceIn(-32768, 32767).toShort()
         }
     }
 }
 
+
+// Passive comparison of one exact stereo excerpt. Stages are captured at the
+// existing DSP boundaries, no altered output, no latency estimate or dry mix.
+// All playback variants share the same RMS, limited by the highest crest factor.
+internal class ReturnStageAudition(val rate:Int,val totalFrames:Int,val key:String="") {
+    init { require(rate>0 && totalFrames>0) }
+    private val data=FloatArray(totalFrames*2*3)
+    private var frames=0
+    fun offer(left:FloatArray,right:FloatArray,count:Int):Boolean {
+        require(count>=0 && count*3<=left.size && count*3<=right.size)
+        for(i in 0 until minOf(count,totalFrames-frames)) {
+            val src=i*3; val dst=frames*6
+            for(j in 0..2) { data[dst+j]=left[src+j];data[dst+3+j]=right[src+j] }
+            frames++
+        }
+        return frames==totalFrames
+    }
+    private fun sample(i:Int,kind:Int):Float {
+        val x=data[i*3+minOf(kind,2)]
+        return if(kind==3) x.coerceIn(-0.90f,0.90f) else x
+    }
+    private fun stats(kind:Int):Pair<Double,Double> {
+        var energy=0.0;var peak=0.0
+        for(i in 0 until totalFrames*2) {
+            val x=sample(i,kind).toDouble()
+            energy+=x*x;peak=maxOf(peak,abs(x))
+        }
+        return Pair(sqrt(energy/(totalFrames*2)),peak)
+    }
+    fun gains():DoubleArray {
+        check(frames==totalFrames)
+        val st=Array(4){stats(it)}
+        var target=0.18
+        for((rms,peak) in st) if(peak>1e-8) target=minOf(target,0.85*rms/peak)
+        return DoubleArray(4){i-> if(st[i].first>1e-8) target/st[i].first else 0.0}
+    }
+    fun render(kind:Int,edgeFade:Boolean=true):ShortArray {
+        require(kind in 0..3); val g=gains()[kind];val fade=maxOf(1,rate/200)
+        return ShortArray(totalFrames*2){i->
+            val frame=i/2
+            val env=if(edgeFade) minOf(1.0,frame.toDouble()/fade,(totalFrames-1-frame).toDouble()/fade) else 1.0
+            (sample(i,kind)*g*env*32767.0).roundToInt().coerceIn(-32768,32767).toShort()
+        }
+    }
+    fun counts():LongArray {
+        check(frames==totalFrames)
+        var limited=0L;var actualClip=0L;var nClip=0L;var oClip=0L
+        val oGain=(2.0*10.0.pow(3.0/20.0)).toFloat()
+        for(i in 0 until totalFrames*2) {
+            val before=sample(i,0); val after=sample(i,1)
+            if(abs(before)>1e-7f && abs(after)<abs(before)*0.999f) limited++
+            if(abs(sample(i,2))>0.90f) actualClip++
+            if(abs(after*2f)>0.90f) nClip++
+            if(abs(after*oGain)>0.90f) oClip++
+        }
+        return longArrayOf(limited,actualClip,nClip,oClip)
+    }
+    fun summary():String {
+        val c=counts();val denom=totalFrames*2.0
+        val peaks=Array(4){stats(it).second}
+        return java.lang.String.format(java.util.Locale.US,
+            "Limiter interno: %.3f%%\nTaglio finale reale: %.3f%%\nTaglio previsto N: %.3f%% / O: %.3f%% (solo Delay)\nPicchi pre/post limiter e pre/post taglio: %.3f / %.3f / %.3f / %.3f",
+            c[0]*100/denom,c[1]*100/denom,c[2]*100/denom,c[3]*100/denom,peaks[0],peaks[1],peaks[2],peaks[3])
+    }
+}

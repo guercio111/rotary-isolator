@@ -236,6 +236,25 @@ fun main() {
     check(abs(quietPad.first-4*quietPad.third)<=4)
     val loudPad=checkHistoricalPad(30000)
     check(loudPad.second<0.99f && loudPad.third<loudPad.first)
+    // Observer must not alter PCM and must distinguish internal attenuation from final hard clipping.
+    val stages=ReturnStageAudition(48000,2)
+    check(!stages.offer(floatArrayOf(0.6f,0.4f,1.1f),floatArrayOf(-0.2f,-0.2f,-0.56f),1))
+    check(stages.offer(floatArrayOf(0.2f,0.2f,0.56f),floatArrayOf(-0.6f,-0.6f,-1.69f),1))
+    check(stages.counts().contentEquals(longArrayOf(1,2,1,2)))
+    val stageRms=(0..3).map{k->sqrt(stages.render(k,false).map{it.toDouble()*it}.average())}
+    check(stageRms.maxOrNull()!!-stageRms.minOrNull()!!<2.0)
+    check((0..3).all{k->stages.render(k,false).all{abs(it.toInt())<=27853}})
+    fun observedPcm(probe:Boolean):ShortArray {
+        val engine=Historical1404Audio(48000)
+        val tr=RawTapTrace(1024)
+        tr.old.fill(48f);tr.next.fill(48f);tr.blend.fill(1f);tr.feedbackOld.fill(48f);tr.feedbackNext.fill(48f)
+        engine.sharedTrace=tr;engine.headroomTest=true;engine.makeupTest=true;engine.extraMakeupTest=true
+        if(probe) engine.stageProbe=FloatArray(3072)
+        val inp=ShortArray(1024){i->(20000*sin(i*0.17)).toInt().toShort()};val out=ShortArray(1024)
+        repeat(30){engine.process(inp,out,1024,0,50,20,20000,false,false,300,100,120f,true,300,8,500f,false,1,80,50,true,true,true)}
+        return out
+    }
+    check(observedPcm(true).contentEquals(observedPcm(false)))
     // The local audition aligns exact PCM across block boundaries, never
     // touches live samples, and uses one common gain for all three variants.
     val aud=DiagnosticAudition(48000,2,3)
