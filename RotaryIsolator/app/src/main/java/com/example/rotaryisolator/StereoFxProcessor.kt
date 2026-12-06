@@ -121,6 +121,8 @@ internal class StereoFxProcessor(private val sampleRate: Int, private val blockF
                 hr.readProbe=if(request?.bufferProbe==true) BufferReadProbe(sampleRate*34) else null
                 hl.feedbackProbe=request?.feedbackLeft
                 hr.feedbackProbe=request?.feedbackRight
+                hl.repeatProbe=request?.repeatLeft
+                hr.repeatProbe=request?.repeatRight
                 lastProbeRequest=request
             }
             if (resetNow || previousRawMode !in 9..12) { hl.requestDelayReset(); hr.requestDelayReset() }
@@ -328,6 +330,7 @@ internal class Historical1404Audio(private val sampleRate: Int) {
     var stageProbeUpstream = false
     var readProbe: BufferReadProbe? = null
     var feedbackProbe: FeedbackReadProbe? = null
+    var repeatProbe: RepeatSumProbe? = null
     // N restores 6.02 dB AFTER the historical limiter, leaving 6 dB net pad.
     // The existing final PCM safety ceiling stays active.
     var makeupTest = false
@@ -1045,6 +1048,7 @@ internal class Historical1404Audio(private val sampleRate: Int) {
             }
             var probeInput=0f
             val fbProbe=feedbackProbe
+            val repeats=repeatProbe
             val oldTapGain: Float
             val newTapGain: Float
             // Use an overlapping, complementary crossfade for division changes.
@@ -1102,9 +1106,13 @@ internal class Historical1404Audio(private val sampleRate: Int) {
                 // feedback write; the return limiter remains the final safety boundary.
                 delayBuffer[safeWriteIndex] =
                     delayInput * smoothedDelayInputGain + feedbackContribution
-                if(probe!=null || fbProbe!=null) probeInput=delayInput * smoothedDelayInputGain
+                if(probe!=null || fbProbe!=null || repeats!=null) probeInput=delayInput * smoothedDelayInputGain
             }
             if(probe!=null) probe.write(probeInput)
+            if(repeats!=null && probeStages!=null) {
+                repeats.tick(probeInput,newOutputPosition,trace?.feedbackNext?.get(i) ?: delayTransitionToSamples,
+                    if(delayEnabled) smoothedDelayFeedback else 0f,newOutputTap,probeStages,i*5)
+            }
             if(fbProbe!=null && probeStages!=null) {
                 fbProbe.tick(probeInput,newOutputPosition,trace?.feedbackOld?.get(i) ?: delayTransitionFromSamples,
                     trace?.feedbackNext?.get(i) ?: delayTransitionToSamples,transitionBlend,
@@ -1178,7 +1186,7 @@ internal class Historical1404Audio(private val sampleRate: Int) {
             if(abs(combinedReturn)>0.90f) observedSafetySamples++
             val safe = combinedReturn.coerceIn(-0.90f, 0.90f)
             stageProbe?.let { stages ->
-                if(readProbe!=null || feedbackProbe!=null) { /* already sampled at the actual read head */ }
+                if(readProbe!=null || feedbackProbe!=null || repeatProbe!=null) { /* already sampled at the actual read head */ }
                 else if(stageProbeUpstream) {
                     val j=i*5
                     stages[j]=source
@@ -1202,16 +1210,18 @@ internal class Historical1404Audio(private val sampleRate: Int) {
 // Passive comparison of one exact stereo excerpt. Stages are captured at the
 // existing DSP boundaries, no altered output, no latency estimate or dry mix.
 // All playback variants share the same RMS, limited by the highest crest factor.
-internal class ReturnStageAudition(val rate:Int,val totalFrames:Int,val key:String="",val upstream:Boolean=false,val bufferProbe:Boolean=false,val feedbackTest:Boolean=false) {
-    init { require(rate>0 && totalFrames>0 && (!feedbackTest || upstream && !bufferProbe)) }
+internal class ReturnStageAudition(val rate:Int,val totalFrames:Int,val key:String="",val upstream:Boolean=false,val bufferProbe:Boolean=false,val feedbackTest:Boolean=false,val repeatTest:Boolean=false) {
+    init { require(rate>0 && totalFrames>0 && (!feedbackTest || upstream && !bufferProbe && !repeatTest) && (!repeatTest || upstream && !bufferProbe)) }
     // Allocate on capture request (UI), not the realtime processing thread.
     val feedbackLeft=if(feedbackTest) FeedbackReadProbe(rate*34) else null
     val feedbackRight=if(feedbackTest) FeedbackReadProbe(rate*34) else null
+    val repeatLeft=if(repeatTest) RepeatSumProbe(rate*40) else null
+    val repeatRight=if(repeatTest) RepeatSumProbe(rate*40) else null
     private val stride=if(upstream) 5 else 3
     val variants=if(upstream) 5 else 4
     private val data=FloatArray(totalFrames*2*stride)
     private var frames=0
-    private var warmup=if(feedbackTest) rate*40 else if(bufferProbe) rate*18 else 0
+    private var warmup=if(feedbackTest || repeatTest) rate*40 else if(bufferProbe) rate*18 else 0
     fun offer(left:FloatArray,right:FloatArray,count:Int):Boolean {
         require(count>=0 && count*stride<=left.size && count*stride<=right.size)
         val skip=minOf(warmup,count);warmup-=skip
@@ -1264,6 +1274,10 @@ internal class ReturnStageAudition(val rate:Int,val totalFrames:Int,val key:Stri
         return longArrayOf(limited,actualClip,nClip,oClip)
     }
     fun summary():String {
+        if(repeatTest) {
+            check(frames==totalFrames)
+            return "1 prima eco isolata; 2 seconda eco isolata; 3 somma di due eco; 4 somma di quattro eco. Tutte senza ricircolo e con le attenuazioni del FEEDBACK. 5 buffer reale ricorsivo. Le eco finite usano il periodo fissato all'inizio e la lettura udibile corrente."
+        }
         if(feedbackTest) {
             check(frames==totalFrames)
             return "1-4 circuiti indipendenti LONG, stessa sorgente, guadagno feedback e lettura udibile. Cambiano solo coordinate e filtro della rigenerazione. 5 buffer reale, con storia precedente. Il feedback fisso usa il periodo all'inizio della prova."
@@ -1352,6 +1366,41 @@ internal class FeedbackReadProbe(private val size:Int) {
             ring[write]=input+regen*fb
         }
         stages[j+4]=actual
+        if(++write==size)write=0
+    }
+}
+
+// Feed-forward finite echo train. Each tap reads only the original injected
+// SEND. No recursive writes, feedback filters or new clock. Compare the
+// individual echoes against their linear superposition at matched RMS.
+internal class RepeatSumProbe(private val size:Int) {
+    init { require(size>=8) }
+    private val ring=FloatArray(size)
+    private var write=0
+    private var period=0f
+    private fun read(delay:Float):Float {
+        // Never silently replace a too-long tap with a shorter delay.
+        if(delay<1f || delay>(size-2).toFloat())return 0f
+        var pos=(write.toDouble()-delay.toDouble())%size.toDouble()
+        if(pos<0.0)pos+=size.toDouble()
+        val a=pos.toInt().coerceIn(0,size-1)
+        val b=if(a==size-1)0 else a+1
+        val fraction=(pos-a.toDouble()).toFloat().coerceIn(0f,1f)
+        return ring[a]+(ring[b]-ring[a])*fraction
+    }
+    fun tick(input:Float,audible:Float,feedbackPeriod:Float,gain:Float,actual:Float,stages:FloatArray,j:Int) {
+        if(period==0f)period=feedbackPeriod.coerceAtLeast(1f)
+        val g=gain.coerceIn(0f,0.90f)
+        val a=read(audible)
+        val b=read(audible+period)*g
+        val c=read(audible+2f*period)*g*g
+        val d=read(audible+3f*period)*g*g*g
+        stages[j]=a
+        stages[j+1]=b
+        stages[j+2]=a+b
+        stages[j+3]=a+b+c+d
+        stages[j+4]=actual
+        ring[write]=input
         if(++write==size)write=0
     }
 }
