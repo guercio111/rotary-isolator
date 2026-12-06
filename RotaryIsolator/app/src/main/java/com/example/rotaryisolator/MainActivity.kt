@@ -2996,7 +2996,7 @@ class MainActivity : Activity() {
                             }
 
                             auditionPending?.let { sample ->
-                                val valid = blockLimiterTest==9 && routeLabel=="I STEREO" && delayOn && !reverbOn &&
+                                val valid = blockLimiterTest in 9..10 && routeLabel=="I STEREO" && delayOn && !reverbOn &&
                                     fxOutputLatencyMs.isFinite() &&
                                     kotlin.math.abs(fxOutputLatencyMs*sampleRate/1000f-sample.lagFrames)<sampleRate*0.01f &&
                                     sample.key==auditionKey()
@@ -3470,12 +3470,12 @@ class MainActivity : Activity() {
     @Volatile private var auditionReady: DiagnosticAudition? = null
     private var auditionPlayer: android.media.AudioTrack? = null
     private var auditionMutedTrack: android.media.AudioTrack? = null
-    private fun auditionKey() = "$delayDivision/$delayMode/$historicalFxBands/$delayMix/$delayFeedbackPercent/$delayTonePercent/$delayManualMode/$fxLatencyEpoch"
+    private fun auditionKey() = "$delayDivision/$delayMode/$historicalFxBands/$delayMix/$delayFeedbackPercent/$delayTonePercent/$delayManualMode/$fxLatencyEpoch/$limiterTestMode"
     private fun beginAuditionCapture() {
         val latency=fxOutputLatencyMs
-        if(!captureRunning || limiterTestMode!=9 || audioRouteTest!=0 || !delayOn || reverbOn ||
+        if(!captureRunning || limiterTestMode !in 9..10 || audioRouteTest!=0 || !delayOn || reverbOn ||
             !latency.isFinite() || latency<0f || latency>2000f) {
-            Toast.makeText(this,"Serve Delay L attivo, STEREO, Reverb OFF e latenza calibrata.",Toast.LENGTH_LONG).show()
+            Toast.makeText(this,"Serve Delay L o M attivo, STEREO, Reverb OFF e latenza calibrata.",Toast.LENGTH_LONG).show()
             return
         }
         if(auditionPending!=null) {
@@ -3538,7 +3538,7 @@ class MainActivity : Activity() {
             panel.addView(Button(this).apply {text=name;setOnClickListener{playAudition(sample,index)}})
         }
         panel.addView(Button(this).apply {text="STOP";setOnClickListener{stopAuditionPlayback()}})
-        val dlg=AlertDialog.Builder(this).setTitle("CONFRONTO AUDIO L").setView(panel).setPositiveButton("CHIUDI",null).create()
+        val dlg=AlertDialog.Builder(this).setTitle("CONFRONTO AUDIO L/M").setView(panel).setPositiveButton("CHIUDI",null).create()
         dlg.setOnDismissListener { stopAuditionPlayback() }
         dlg.show()
     }
@@ -3594,7 +3594,7 @@ class MainActivity : Activity() {
             setOnCheckedChangeListener { _, checked -> audioCheckEnabled = checked }
         }
         panel.addView(checkSwitch,LinearLayout.LayoutParams(-1,dp(48)))
-        val limiterTestNames = arrayOf("NORMALE (1558)", "A: LIMITER FX ON / -8 dB", "B: LIMITER FX BYPASS / -8 dB", "C: RAW PCM / SINGOLO TAP", "D: RAW PCM + LOW/MID/HIGH", "E: RAW + BANDS + SYNC/FADER", "F: RAW + BANDS + SINGLE TAP", "G: RAW + BANDS + INTEGER TAP", "H: RAW + MID/HIGH DIRECT", "L: AUDIO STORICO 1404 / SYNC ATTUALE")
+        val limiterTestNames = arrayOf("NORMALE (1558)", "A: LIMITER FX ON / -8 dB", "B: LIMITER FX BYPASS / -8 dB", "C: RAW PCM / SINGOLO TAP", "D: RAW PCM + LOW/MID/HIGH", "E: RAW + BANDS + SYNC/FADER", "F: RAW + BANDS + SINGLE TAP", "G: RAW + BANDS + INTEGER TAP", "H: RAW + MID/HIGH DIRECT", "L: AUDIO STORICO 1404 / SYNC ATTUALE", "M: L / -12 dB PRIMA DEL LIMITER")
         panel.addView(Button(this).apply {
             text = "TEST FX: " + limiterTestNames[limiterTestMode]
             setOnClickListener {
@@ -3622,11 +3622,11 @@ class MainActivity : Activity() {
             setOnClickListener { showAudioCheck() }
         },LinearLayout.LayoutParams(-1,dp(44)))
         panel.addView(Button(this).apply {
-            text = "REGISTRA CONFRONTO L (10 s)"
+            text = "REGISTRA CONFRONTO L/M (10 s)"
             setOnClickListener { beginAuditionCapture() }
         },LinearLayout.LayoutParams(-1,dp(48)))
         panel.addView(Button(this).apply {
-            text = "ASCOLTA CONFRONTO L"
+            text = "ASCOLTA CONFRONTO L/M"
             setOnClickListener { showAudition() }
         },LinearLayout.LayoutParams(-1,dp(48)))
         val defaultsRow=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(8),dp(6),dp(8),dp(4))}

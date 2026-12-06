@@ -179,14 +179,17 @@ fun main() {
     phase.setLimiterTestMode(9)
     runPhase(0f);val baseHistorical=phase.rawTapMs()
     runPhase(40f);check(abs(phase.rawTapMs()-baseHistorical-40f)<0.1f)
+    phase.setLimiterTestMode(10)
+    runPhase(40f);check(abs(phase.rawTapMs()-baseHistorical-40f)<0.1f)
     // Direct impulse: after silent warmup, an external fixed tap changes
     // the first nonzero sample by exactly the difference in requested ages.
-    fun firstHistoricalImpulse(age:Float):Int {
+    fun firstHistoricalImpulse(age:Float, pad:Boolean=false):Int {
         val engine=Historical1404Audio(48000)
         val tr=RawTapTrace(1024)
         tr.old.fill(age);tr.next.fill(age);tr.blend.fill(1f)
         tr.feedbackOld.fill(age);tr.feedbackNext.fill(age)
         engine.sharedTrace=tr
+        engine.headroomTest=pad
         val inp=ShortArray(1024);val out=ShortArray(1024)
         fun tick()=engine.process(inp,out,1024,0,50,20,20000,false,false,300,100,120f,true,300,8,500f,false,1,0,50,true,true,true)
         repeat(30){tick()}
@@ -195,6 +198,30 @@ fun main() {
     }
     check(firstHistoricalImpulse(48f)==48)
     check(firstHistoricalImpulse(96f)==96)
+    check(firstHistoricalImpulse(48f,true)==48)
+    check(firstHistoricalImpulse(96f,true)==96)
+    // Constant input: quiet signal stays linear with a 1/4 amplitude pad;
+    // a loud signal drives L's limiter while M retains headroom.
+    fun checkHistoricalPad(level:Int):Triple<Int,Float,Int> {
+        val engine=Historical1404Audio(48000)
+        val tr=RawTapTrace(1024)
+        tr.old.fill(48f);tr.next.fill(48f);tr.blend.fill(1f)
+        tr.feedbackOld.fill(48f);tr.feedbackNext.fill(48f)
+        engine.sharedTrace=tr
+        val inp=ShortArray(1024){level.toShort()};val out=ShortArray(1024)
+        fun tick()=engine.process(inp,out,1024,0,50,20,20000,false,false,300,100,120f,true,300,8,500f,false,1,0,100,true,true,true)
+        repeat(100){tick()};val l=out.last().toInt();val gain=engine.observedMinGain
+        engine.headroomTest=true
+        repeat(10){tick()};val m=out.last().toInt()
+        check(engine.observedMinGain>0.999f)
+        engine.headroomTest=false
+        repeat(10){tick()};check(abs(out.last().toInt()-l)<=2)
+        return Triple(l,gain,m)
+    }
+    val quietPad=checkHistoricalPad(2000)
+    check(abs(quietPad.first-4*quietPad.third)<=4)
+    val loudPad=checkHistoricalPad(30000)
+    check(loudPad.second<0.99f && loudPad.third<loudPad.first)
     // The local audition aligns exact PCM across block boundaries, never
     // touches live samples, and uses one common gain for all three variants.
     val aud=DiagnosticAudition(48000,2,3)
