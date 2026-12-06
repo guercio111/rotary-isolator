@@ -990,6 +990,8 @@ internal class SchroederReverb(private val sampleRate: Int, private val legacySp
                 trace.old[i] = (delayTransitionFromSamples + oldPhaseSamples).coerceIn(1f, (delayBuffer.size - 2).toFloat())
                 trace.next[i] = (delayTransitionToSamples + phaseOffsetSamples).coerceIn(1f, (delayBuffer.size - 2).toFloat())
                 trace.blend[i] = newTapGain
+                trace.feedbackOld[i] = delayTransitionFromSamples
+                trace.feedbackNext[i] = delayTransitionToSamples
             }
             val delayed = oldOutputTap * oldTapGain + newOutputTap * newTapGain
             if (delayTransitionPosition < delayTransitionLength) {
@@ -1217,6 +1219,8 @@ internal class RawTapTrace(frames:Int) {
     val old=FloatArray(frames)
     val next=FloatArray(frames)
     val blend=FloatArray(frames)
+    val feedbackOld=FloatArray(frames)
+    val feedbackNext=FloatArray(frames)
     var lastTap=0f
     fun handoffs(count:Int):Int {
         var n=0

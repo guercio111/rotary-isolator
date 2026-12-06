@@ -174,5 +174,26 @@ fun main() {
     val roundTrip=ShortArray(4)
     StereoFxProcessor.downmix(routeDual,roundTrip,4)
     check(roundTrip.contentEquals(routeMono))
-    println("PASS: native mono adapter, dual mono averaging, phase response and prior diagnostics")
+    // L uses the same audible coordinates even when the historic engine's
+    // own phase model would differ. Exercise the real scheduler and stereo wrapper.
+    phase.setLimiterTestMode(9)
+    runPhase(0f);val baseHistorical=phase.rawTapMs()
+    runPhase(40f);check(abs(phase.rawTapMs()-baseHistorical-40f)<0.1f)
+    // Direct impulse: after silent warmup, an external fixed tap changes
+    // the first nonzero sample by exactly the difference in requested ages.
+    fun firstHistoricalImpulse(age:Float):Int {
+        val engine=Historical1404Audio(48000)
+        val tr=RawTapTrace(1024)
+        tr.old.fill(age);tr.next.fill(age);tr.blend.fill(1f)
+        tr.feedbackOld.fill(age);tr.feedbackNext.fill(age)
+        engine.sharedTrace=tr
+        val inp=ShortArray(1024);val out=ShortArray(1024)
+        fun tick()=engine.process(inp,out,1024,0,50,20,20000,false,false,300,100,120f,true,300,8,500f,false,1,0,50,true,true,true)
+        repeat(30){tick()}
+        inp[0]=10000;tick()
+        return out.indexOfFirst { it!=0.toShort() }
+    }
+    check(firstHistoricalImpulse(48f)==48)
+    check(firstHistoricalImpulse(96f)==96)
+    println("PASS: historical audio follows external phase coordinates, native mono adapter and prior diagnostics")
 }
