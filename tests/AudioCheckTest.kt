@@ -251,19 +251,32 @@ fun main() {
     val upstreamRms=(0..4).map{k->sqrt(upstream.render(k,false).map{it.toDouble()*it}.average())}
     check(upstreamRms.maxOrNull()!!-upstreamRms.minOrNull()!!<2.0)
     check(upstream.summary().contains("campioni diversi 100.00%"))
-    fun observedPcm(probe:Boolean,upstreamMode:Boolean=false):ShortArray {
+    val readProbe=BufferReadProbe(16)
+    val reads=FloatArray(5)
+    for(i in 0..7) readProbe.write(i.toFloat())
+    readProbe.read(3f,1f,9f,reads,0)
+    check(reads.contentEquals(floatArrayOf(1f,5f,5f,5f,9f)))
+    readProbe.write(8f)
+    readProbe.read(4.5f,1f,9f,reads,0)
+    check(reads.contentEquals(floatArrayOf(1f,6f,4f,4.5f,9f)))
+    val warmed=ReturnStageAudition(1,1,upstream=true,bufferProbe=true)
+    repeat(18){check(!warmed.offer(FloatArray(5){1f},FloatArray(5){1f},1))}
+    check(warmed.offer(FloatArray(5){2f},FloatArray(5){2f},1))
+    fun observedPcm(probe:Boolean,upstreamMode:Boolean=false,bufferMode:Boolean=false):ShortArray {
         val engine=Historical1404Audio(48000)
         val tr=RawTapTrace(1024)
         tr.old.fill(48f);tr.next.fill(48f);tr.blend.fill(1f);tr.feedbackOld.fill(48f);tr.feedbackNext.fill(48f)
         engine.sharedTrace=tr;engine.headroomTest=true;engine.makeupTest=true;engine.extraMakeupTest=true
         if(probe) engine.stageProbe=FloatArray(if(upstreamMode) 5120 else 3072)
         engine.stageProbeUpstream=upstreamMode
+        if(bufferMode)engine.readProbe=BufferReadProbe(48000*34)
         val inp=ShortArray(1024){i->(20000*sin(i*0.17)).toInt().toShort()};val out=ShortArray(1024)
         repeat(30){engine.process(inp,out,1024,0,50,20,20000,false,false,300,100,120f,true,300,8,500f,false,1,80,50,true,true,true)}
         return out
     }
     check(observedPcm(true).contentEquals(observedPcm(false)))
     check(observedPcm(true,true).contentEquals(observedPcm(false)))
+    check(observedPcm(true,true,true).contentEquals(observedPcm(false)))
     // The local audition aligns exact PCM across block boundaries, never
     // touches live samples, and uses one common gain for all three variants.
     val aud=DiagnosticAudition(48000,2,3)

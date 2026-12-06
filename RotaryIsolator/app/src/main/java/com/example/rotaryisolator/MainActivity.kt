@@ -2965,6 +2965,7 @@ class MainActivity : Activity() {
                             val stageSample=stagePending
                             processor.stageProbeEnabled=stageSample!=null && blockLimiterTest in 11..12
                             processor.stageProbeUpstream=stageSample?.upstream==true
+                            processor.stageProbeRequest=if(processor.stageProbeEnabled) stageSample else null
                             val checkStart = if (observeAudio) System.nanoTime() else 0L
                             processor.process(
                                 stereoBuffer, wetBuffer, count,
@@ -3006,7 +3007,7 @@ class MainActivity : Activity() {
                                         handler.post { Toast.makeText(this,"Confronto stadi interrotto: impostazioni cambiate.",Toast.LENGTH_LONG).show() }
                                     } else if(processor.offerReturnStages(sample,count)) {
                                         stageReady=sample;stagePending=null
-                                        handler.post { Toast.makeText(this,if(sample.upstream) "Stadi pronti. Metti Morphe in pausa e apri ASCOLTA BUFFER." else "Stadi pronti. Metti Morphe in pausa e apri ASCOLTA STADI WET.",Toast.LENGTH_LONG).show() }
+                                        handler.post { Toast.makeText(this,if(sample.bufferProbe) "Confronto pronto. Metti Morphe in pausa e apri ASCOLTA LETTURE." else if(sample.upstream) "Stadi pronti. Metti Morphe in pausa e apri ASCOLTA BUFFER." else "Stadi pronti. Metti Morphe in pausa e apri ASCOLTA STADI WET.",Toast.LENGTH_LONG).show() }
                                     }
                                 }
                             }
@@ -3489,7 +3490,7 @@ class MainActivity : Activity() {
     private var auditionPlayer: android.media.AudioTrack? = null
     private var auditionMutedTrack: android.media.AudioTrack? = null
     private fun auditionKey() = "$delayDivision/$delayMode/$historicalFxBands/$delayMix/$delayFeedbackPercent/$delayTonePercent/$delayManualMode/$fxLatencyEpoch/$limiterTestMode"
-    private fun beginStageCapture(upstream:Boolean=false) {
+    private fun beginStageCapture(upstream:Boolean=false,bufferProbe:Boolean=false) {
         if(!captureRunning || limiterTestMode !in 11..12 || audioRouteTest!=0 || !delayOn || reverbOn) {
             Toast.makeText(this,"Serve Delay N oppure O attivo, STEREO, Reverb OFF.",Toast.LENGTH_LONG).show();return
         }
@@ -3497,8 +3498,8 @@ class MainActivity : Activity() {
             Toast.makeText(this,"Registrazione gia in corso.",Toast.LENGTH_SHORT).show();return
         }
         stageReady=null
-        stagePending=ReturnStageAudition(48000,240000,auditionKey(),upstream)
-        Toast.makeText(this,if(upstream) "Registrazione buffer 5 secondi. Non cambiare i controlli." else "Registrazione stadi WET 5 secondi. Non cambiare i controlli.",Toast.LENGTH_LONG).show()
+        stagePending=ReturnStageAudition(48000,240000,auditionKey(),upstream,bufferProbe)
+        Toast.makeText(this,if(bufferProbe) "Confronto letture: 18 s riempimento + 5 s registrazione. Lascia i controlli invariati." else if(upstream) "Registrazione buffer 5 secondi. Non cambiare i controlli." else "Registrazione stadi WET 5 secondi. Non cambiare i controlli.",Toast.LENGTH_LONG).show()
     }
     private fun beginAuditionCapture() {
         val latency=fxOutputLatencyMs
@@ -3552,18 +3553,18 @@ class MainActivity : Activity() {
             Toast.makeText(this,"Ascolto non riuscito: "+(t.message ?: "AudioTrack"),Toast.LENGTH_LONG).show()
         }
     }
-    private fun showStageAudition(upstream:Boolean=false) {
+    private fun showStageAudition(upstream:Boolean=false,bufferProbe:Boolean=false) {
         val sample=stageReady
-        if(sample==null || sample.upstream!=upstream) {
+        if(sample==null || sample.upstream!=upstream || sample.bufferProbe!=bufferProbe) {
             Toast.makeText(this,if(stagePending!=null) "Registrazione in corso." else if(upstream) "Registra prima il buffer." else "Registra prima gli stadi WET.",Toast.LENGTH_LONG).show();return
         }
         val panel=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL;setPadding(dp(18),dp(10),dp(18),dp(10)) }
         val report=sample.summary()
         panel.addView(TextView(this).apply {text=(if(upstream) "Metti Morphe in pausa. Sorgente e SEND a confronto con il buffer e il TONE. Volume RMS uguale; nessuna somma con DRY.\n\n" else "Metti Morphe in pausa. Stesso estratto WET, stesso volume RMS. Nessuna somma con DRY.\n\n")+report})
-        val names=if(upstream) arrayOf("1 SORGENTE DRY","2 SEND BANDE","3 BUFFER LETTURA SINGOLA","4 BUFFER LETTURA MISCELATA","5 DOPO TONE") else arrayOf("1 PRIMA LIMITER","2 DOPO LIMITER","3 PRIMA TAGLIO FINALE","4 DOPO TAGLIO FINALE")
+        val names=if(bufferProbe) arrayOf("1 DRY","2 NO FB - FISSA","3 NO FB - MOBILE INTERA","4 NO FB - MOBILE INTERPOLATA","5 BUFFER REALE CON FB") else if(upstream) arrayOf("1 SORGENTE DRY","2 SEND BANDE","3 BUFFER LETTURA SINGOLA","4 BUFFER LETTURA MISCELATA","5 DOPO TONE") else arrayOf("1 PRIMA LIMITER","2 DOPO LIMITER","3 PRIMA TAGLIO FINALE","4 DOPO TAGLIO FINALE")
         names.forEachIndexed { index,name -> panel.addView(Button(this).apply {text=name;setOnClickListener{playAuditionPcm(sample.render(index),sample.rate)}}) }
         panel.addView(Button(this).apply {text="STOP";setOnClickListener{stopAuditionPlayback()}})
-        val dlg=AlertDialog.Builder(this).setTitle(if(upstream) "BUFFER — VOLUME UGUALE" else "STADI WET — VOLUME UGUALE").setView(ScrollView(this).apply{addView(panel)}).setNeutralButton("COPIA RISULTATO",null).setPositiveButton("CHIUDI",null).create()
+        val dlg=AlertDialog.Builder(this).setTitle(if(bufferProbe) "LETTURE — VOLUME UGUALE" else if(upstream) "BUFFER — VOLUME UGUALE" else "STADI WET — VOLUME UGUALE").setView(ScrollView(this).apply{addView(panel)}).setNeutralButton("COPIA RISULTATO",null).setPositiveButton("CHIUDI",null).create()
         dlg.setOnDismissListener { stopAuditionPlayback() }
         dlg.show()
         dlg.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
@@ -3682,6 +3683,8 @@ class MainActivity : Activity() {
         panel.addView(Button(this).apply {text="ASCOLTA STADI WET";setOnClickListener{showStageAudition()}},LinearLayout.LayoutParams(-1,dp(48)))
         panel.addView(Button(this).apply {text="REGISTRA BUFFER (5 s)";setOnClickListener{beginStageCapture(true)}},LinearLayout.LayoutParams(-1,dp(48)))
         panel.addView(Button(this).apply {text="ASCOLTA BUFFER";setOnClickListener{showStageAudition(true)}},LinearLayout.LayoutParams(-1,dp(48)))
+        panel.addView(Button(this).apply {text="REGISTRA LETTURE (23 s)";setOnClickListener{beginStageCapture(true,true)}},LinearLayout.LayoutParams(-1,dp(48)))
+        panel.addView(Button(this).apply {text="ASCOLTA LETTURE";setOnClickListener{showStageAudition(true,true)}},LinearLayout.LayoutParams(-1,dp(48)))
         val defaultsRow=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(8),dp(6),dp(8),dp(4))}
         defaultsRow.addView(label("DEFAULT SETTINGS ALL'AVVIO",13f,Color.WHITE),LinearLayout.LayoutParams(0,dp(46),1f))
         val defaultsSwitch=Switch(this).apply{
