@@ -51,6 +51,12 @@ INCLUDES=(-I"$VENDOR/shim" -I"$VENDOR/include" -I"$VENDOR/src")
 SOURCES=("$VENDOR/src/internal/src/DelayDSPKernel.cpp" "$VENDOR/src/internal/src/Biquad.cpp" "$VENDOR/src/internal/src/AudioUtilities.cpp")
 g++ -std=c++17 -O2 -DLABSOUND_HOST_TEST "${INCLUDES[@]}" "${SOURCES[@]}" "$ROOT/bridge.cpp" -o /tmp/labsound-test
 /tmp/labsound-test
+# Exercise the exact Kotlin -> JNI -> LabSound -> PCM production path.
+mkdir -p /tmp/labsound-jni
+g++ -std=c++17 -O2 -fPIC -shared -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" "${INCLUDES[@]}" "${SOURCES[@]}" "$ROOT/bridge.cpp" -o /tmp/labsound-jni/libfrequalizer_labsound.so
+SRC="$APP/java/com/example/rotaryisolator"
+kotlinc "$SRC/SchroederReverb.kt" "$SRC/StereoFxProcessor.kt" "$ROOT/../../tests/LabSoundIntegrationTest.kt" -include-runtime -d /tmp/labsound-integration.jar
+java -Xmx1500m -Djava.library.path=/tmp/labsound-jni -jar /tmp/labsound-integration.jar
 TOOLCHAIN="${ANDROID_HOME:-/usr/local/lib/android/sdk}/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin"
 for entry in "arm64-v8a:aarch64-linux-android28" "armeabi-v7a:armv7a-linux-androideabi28" "x86_64:x86_64-linux-android28"; do
   ABI="${entry%%:*}"

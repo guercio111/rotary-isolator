@@ -40,14 +40,17 @@ public:
         if(!started){started=true;modeDub=mode==2?1.f:0.f;}
         if(!enabled&&!tail)reset();
         // 1603: more responsive controls without changing the mono routing.
-        const float target=(mode==0?.30f:(mode==1?.60f:.58f))*std::pow(clamp(fb,0,1),.65f);
+        const float target=(mode==0?.42f:(mode==1?.80f:.86f))*std::pow(clamp(fb,0,1),.75f);
         regen+=(target-regen)*alpha;modeDub+=((mode==2?1.f:0.f)-modeDub)*alpha;wet+=(std::pow(clamp(mix,0,1),.65f)-wet)*alpha;
         l+=((lo?1.f:0.f)-l)*bandAlpha;m+=((mi?1.f:0.f)-m)*bandAlpha;h+=((hi?1.f:0.f)-h)*bandAlpha;
         const float bass=tick(lowBand,x),treble=tick(highBand,x),middle=x-bass-treble;
         const float send=bass*l+middle*m+treble*h;
         const float filtered=tick(dubFilter,previous);
         const float feedback=previous+(filtered-previous)*modeDub;
-        const float injection=(enabled&&!tail)?(.48f*send+regen*feedback):0.f;
+        // Reserve linear headroom only as regeneration becomes strong. The feedback
+        // itself remains uncompressed: no adaptive limiter in the echo loop.
+        const float drive=std::min(.48f,.86f*(1.f-regen));
+        const float injection=(enabled&&!tail)?(drive*send+regen*feedback):0.f;
         const float a=tap(oldTap,injection,oldAge);
         const float b=tap(newTap,injection,newAge);
         previous=tap(feedbackTap,injection,std::max(1.f,feedbackAge-1.f));
@@ -125,12 +128,18 @@ int main(){
         const double second0=energy(mode,1000,1,0,0,2,highOnly);
         const double second50=energy(mode,1000,1,.5f,0,2,highOnly);
         const double second100=energy(mode,1000,1,1,0,2,highOnly);
-        assert(second0<1e-8 && second50>0 && second100>second50);
-        assert(std::abs(second50/second100-std::pow(.5,.65))<.005);
+        assert(second0<1e-8 && second50>0 && second100>0);
+        // Check the *decay ratio* rather than absolute echo amplitude: the
+        // new linear drive compensation can reduce the first repeat at high FB.
+        const double first50=energy(mode,1000,1,.5f,0,1,highOnly);
+        const double first100=energy(mode,1000,1,1,0,1,highOnly);
+        assert(second0<1e-8 && second50>0 && second100>0);
+        const double ratio50=second50/first50,ratio100=second100/first100;
+        assert(ratio100>ratio50 && std::abs(ratio50/ratio100-std::pow(.5,.75))<.005);
         const double toneLeft=20*std::log10(energy(mode,8000,1,0,-1,1,highOnly)/energy(mode,8000,1,0,0,1,highOnly));
         const double toneRight=20*std::log10(energy(mode,500,1,0,1,1,highOnly)/energy(mode,500,1,0,0,1,highOnly));
         assert(toneLeft< -18 && toneRight< -13);
-        std::cout<<"CONTROLS_1603 mode="<<mode<<" high_only="<<highOnly<<" send_50_ratio="<<mid/full<<" fb_50_second="<<second50/full<<" fb_100_second="<<second100/full<<" tone_left_db="<<toneLeft<<" tone_right_db="<<toneRight<<std::endl;
+        std::cout<<"CONTROLS_1606 mode="<<mode<<" high_only="<<highOnly<<" send_50_ratio="<<mid/full<<" fb_50_second="<<second50/full<<" fb_100_second="<<second100/full<<" decay50="<<ratio50<<" decay100="<<ratio100<<" tone_left_db="<<toneLeft<<" tone_right_db="<<toneRight<<std::endl;
     }
     // A coherent hot input can still overload the external Android mix.
     // Quantify native wet peak at -6 dBFS and at near-full input, never
@@ -143,8 +152,8 @@ int main(){
             float y=c.process(x,24000,24000,1,24000,true,mode,1,1,0,false,true,true);
             if(i>=432000){peak=std::max(peak,std::abs(y));if(std::abs(y)>.9f)++over;}
         }
-        std::cout<<"HEADROOM_1603 mode="<<mode<<" input_peak="<<amplitude<<" wet_peak="<<peak<<" would_clip="<<over<<std::endl;
-        if(amplitude==.5f)assert(peak<.90f && over==0);
+        std::cout<<"HEADROOM_1606 mode="<<mode<<" input_peak="<<amplitude<<" wet_peak="<<peak<<" would_clip="<<over<<std::endl;
+        assert(peak<.90f && over==0);
     }
     const int periods[]={1500,3000,6000,12000,18000,24000,48000,96000,192000,384000};
     for(int mode=0;mode<3;++mode){
@@ -165,9 +174,11 @@ int main(){
             }
             std::cout<<"LABSOUND mode="<<mode<<" period="<<period<<" first="<<first<<" amplitude="<<firstAmp<<" second="<<second<<" third="<<third<<" tail="<<maxTail<<std::endl;
             assert(first==period);
-            assert(std::abs(firstAmp-.24f)<.002f);
+            const float cap=(mode==0?.42f:(mode==1?.80f:.86f));
+            const float expected=.5f*std::min(.48f,.86f*(1.f-cap));
+            assert(std::abs(firstAmp-expected)<.002f);
             assert(maxTail>.001f);
-            if(mode<2)assert(std::abs(second/firstAmp-(mode==0?.30f:.60f))<.003f);
+            if(mode<2)assert(std::abs(second/firstAmp-(mode==0?.42f:.80f))<.003f);
         }
     }
 }
