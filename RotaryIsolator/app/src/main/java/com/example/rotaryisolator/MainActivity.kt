@@ -319,6 +319,9 @@ class MainActivity : Activity() {
     private var phonePortrait = false
     private var wideLayout = false
     private var layoutRebuildPending = false
+    private var resizeRebuild: Runnable? = null
+    @Volatile private var uiGeneration=0
+    @Volatile private var liveFxStatus="Flusso non ancora avviato"
     private var lastWindowWidthPx = 0
     private var lastWindowHeightPx = 0
     private var masterMode = 0
@@ -830,7 +833,23 @@ class MainActivity : Activity() {
             }.apply()
     }
 
+    // Active BPM always green, independent of view construction or refresh.
+    private fun bpmButtonBackground(): android.graphics.drawable.GradientDrawable =
+        android.graphics.drawable.GradientDrawable().apply {
+            cornerRadius=dp(6).toFloat()
+            setColor(if(bpmAnalyzerOn) Color.rgb(38,105,70) else Color.rgb(55,62,72))
+            setStroke(dp(1),if(bpmAnalyzerOn) Color.rgb(125,245,155) else colorDelay)
+        }
+    private fun paintBpmState() {
+        bpmButton?.text=if(bpmAnalyzerOn) "BPM STOP" else "BPM START"
+        bpmButton?.background=bpmButtonBackground()
+    }
     private fun buildUi() {
+        resizeRebuild?.let { handler.removeCallbacks(it) }
+        resizeRebuild=null
+        layoutRebuildPending=false
+        uiGeneration++
+        captureDiag("UI REBUILD generation=$uiGeneration running=$captureRunning bpm=$bpmAnalyzerOn delay=$delayOn mode=$delayMode div=$delayDivision mix=$delayMix fb=$delayFeedbackPercent tone=$delayTonePercent")
         // Preserve the live Designer geometry before rebuilding the Android view tree.
         // The next host restores placements by stable source-tree IDs.
         freeLayoutHost?.saveProfile()
@@ -852,11 +871,7 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
             setTypeface(typeface, Typeface.BOLD)
             setTextColor(Color.WHITE)
-            background = android.graphics.drawable.GradientDrawable().apply {
-                cornerRadius = dp(6).toFloat()
-                setColor(if (bpmAnalyzerOn) Color.rgb(155,45,48) else Color.rgb(38,105,70))
-                setStroke(dp(1), if (bpmAnalyzerOn) Color.rgb(245,115,120) else Color.rgb(125,245,155))
-            }
+            background = bpmButtonBackground()
             setPadding(dp(4), 0, dp(4), 0)
             setOnClickListener { if (bpmAnalyzerOn) stopBpmAnalyzer() else startBpmAnalyzer() }
         }
@@ -949,7 +964,10 @@ class MainActivity : Activity() {
         )
         container.addView(freeHost, FrameLayout.LayoutParams(-1,-1,Gravity.TOP or Gravity.START))
         setContentView(container)
+        // Ignore callbacks from detached view trees.
+        val currentContainer=container
         container.addOnLayoutChangeListener { view,_,_,_,_,_,_,_,_ ->
+            if(view !== container || view !== currentContainer) return@addOnLayoutChangeListener
             if (view.width > 0 && view.height > 0) {
                 val newWide = view.width > view.height
                 val density = resources.displayMetrics.density
@@ -960,17 +978,26 @@ class MainActivity : Activity() {
                     (abs(view.width-lastWindowWidthPx) > dp(12) || abs(view.height-lastWindowHeightPx) > dp(12))
                 lastWindowWidthPx=view.width
                 lastWindowHeightPx=view.height
-                if (newWide != wideLayout || newPhone != phonePortrait || resized || scaleChanged) {
-                    phoneUiScale = newPhoneScale
-                    wideLayout = newWide
-                    phonePortrait = newPhone
-                    if (!layoutRebuildPending) {
-                        layoutRebuildPending = true
-                        handler.post {
-                            layoutRebuildPending = false
-                            if (::container.isInitialized) buildUi()
-                        }
+                if (newWide != wideLayout || newPhone != phonePortrait || resized || scaleChanged || layoutRebuildPending) {
+                    resizeRebuild?.let { handler.removeCallbacks(it) }
+                    layoutRebuildPending=true
+                    val nextWidth=view.width
+                    val nextHeight=view.height
+                    val rebuild=Runnable {
+                        layoutRebuildPending=false
+                        resizeRebuild=null
+                        if(container !== currentContainer || currentContainer.width!=nextWidth || currentContainer.height!=nextHeight) return@Runnable
+                        // Same-profile system bar/inset changes are handled
+                        // by the existing host, with live knobs intact.
+                        if(newWide!=wideLayout || newPhone!=phonePortrait || abs(newPhoneScale-phoneUiScale)>0.01f) {
+                            phoneUiScale=newPhoneScale
+                            wideLayout=newWide
+                            phonePortrait=newPhone
+                            buildUi()
+                        } else fitUiToWindow()
                     }
+                    resizeRebuild=rebuild
+                    handler.postDelayed(rebuild,350L)
                 } else fitUiToWindow()
             }
         }
@@ -1411,7 +1438,7 @@ class MainActivity : Activity() {
         }
         bpmReadout?.text = "RICERCA BPM…"
         bpmButton?.text = "BPM STOP"
-        bpmButton?.background = android.graphics.drawable.GradientDrawable().apply { cornerRadius = dp(6).toFloat(); setColor(Color.rgb(38,105,70)); setStroke(dp(1), colorDelay) }
+        paintBpmState()
         updateEffectsCapture(true)
     }
 
@@ -1423,7 +1450,7 @@ class MainActivity : Activity() {
             paintAutoBpmButton()
         }
         bpmButton?.text = "BPM START"
-        bpmButton?.background = android.graphics.drawable.GradientDrawable().apply { cornerRadius = dp(6).toFloat(); setColor(Color.rgb(38,105,70)); setStroke(dp(1), colorDelay) }
+        paintBpmState()
         bpmReadout?.text = "— BPM"
         bpmBeat?.setTextColor(Color.rgb(75,85,95))
         if (!captureNeeded()) stopAudioCaptureTest()
@@ -1894,7 +1921,7 @@ class MainActivity : Activity() {
         }
         autoBpmButton = autoButton
         val lockButton = TextView(this).apply {
-            text = "LOCK"
+            text = if(delayClockLocked) "LOCK ON" else "LOCK"
             textSize = 8f
             setTypeface(typeface, Typeface.BOLD)
             gravity = Gravity.CENTER
@@ -2616,7 +2643,7 @@ class MainActivity : Activity() {
             } else {
                 bpmAnalyzerOn = false
                 bpmButton?.text = "BPM START"
-                bpmButton?.background = android.graphics.drawable.GradientDrawable().apply { cornerRadius = dp(6).toFloat(); setColor(Color.rgb(38,105,70)); setStroke(dp(1), Color.rgb(125,245,155)) }
+                paintBpmState()
                 bpmReadout?.text = "— BPM"
                 AlertDialog.Builder(this).setTitle("PERMESSO NEGATO")
                     .setMessage("Senza il permesso microfono Android non consente di avviare il test di cattura audio.")
@@ -2738,7 +2765,7 @@ class MainActivity : Activity() {
             if (bpmAnalyzerOn) {
                 bpmAnalyzerOn = false
                 bpmButton?.text = "BPM START"
-                bpmButton?.background = android.graphics.drawable.GradientDrawable().apply { cornerRadius = dp(6).toFloat(); setColor(Color.rgb(38,105,70)); setStroke(dp(1), Color.rgb(125,245,155)) }
+                paintBpmState()
                 bpmReadout?.text = "— BPM"
             }
             Toast.makeText(this, "Cattura non autorizzata • attiva BPM START oppure ON su Reverb/Delay per riprovare", Toast.LENGTH_LONG).show()
@@ -2790,7 +2817,7 @@ class MainActivity : Activity() {
                                 delayOn = false
                                 bpmAnalyzerOn = false
                                 bpmButton?.text = "BPM START"
-                                bpmButton?.background = android.graphics.drawable.GradientDrawable().apply { cornerRadius = dp(6).toFloat(); setColor(Color.rgb(38,105,70)); setStroke(dp(1), Color.rgb(125,245,155)) }
+                                paintBpmState()
                                 bpmReadout?.text = "— BPM"
                                 releaseCaptureIoOnly() // stop + flush + release AudioTrack immediately
                                 save()                  // preserve all knob values, persist safe OFF state
@@ -2902,6 +2929,8 @@ class MainActivity : Activity() {
                 val monoWetBuffer = ShortArray(buffer.size)
                 val processor = parallelReverbProcessor ?: return@Thread
                 var lastUi = 0L
+                var lastFxStatusMs=0L
+                var lastFxGeneration=-1
                 var lastReadCompleted = 0L
                 var inputFramesRead = 0L
                 var outputFramesWritten = 0L
@@ -2978,6 +3007,18 @@ class MainActivity : Activity() {
                                 delaySyncOffsetMs, currentFxPhaseOffsetMs(blockDivision, blockPeriod, blockManual), reverbBeatPercent
                             )
                             val checkDspNs = if (observeAudio) System.nanoTime() - checkStart else 0L
+                            // Bounded passive diagnostic: the actual native return and
+                            // live control values, not the knob drawings. No DSP changes.
+                            if(readCompleted-lastFxStatusMs>=1500L || lastFxGeneration!=uiGeneration) {
+                                lastFxStatusMs=readCompleted
+                                lastFxGeneration=uiGeneration
+                                var wetSquare=0.0
+                                for(i in 0 until count*2) { val v=wetBuffer[i].toDouble();wetSquare+=v*v }
+                                val dryDb=20.0*kotlin.math.log10((kotlin.math.sqrt(sum/count)/32768.0).coerceAtLeast(1e-6))
+                                val wetDb=20.0*kotlin.math.log10((kotlin.math.sqrt(wetSquare/(count*2))/32768.0).coerceAtLeast(1e-6))
+                                liveFxStatus="UI=$lastFxGeneration I/O=$captureRunning BPM=$bpmAnalyzerOn FX=$delayOn mode=$blockMode div=$blockDivision manual=$blockManual test=$blockLimiterTest mix=$delayMix fb=$delayFeedbackPercent tone=$delayTonePercent bands=$blockFxBands tapMs=${processor.rawTapMs()} dryDb=${dryDb.roundToInt()} wetDb=${wetDb.roundToInt()} underruns=${track.underrunCount}"
+                                captureDiag("LIVE FX $liveFxStatus")
+                            }
                             fxAppliedPhaseDelayMs = processor.getFxPhaseDelayMs()
                             // I: native stereo. J: same capture and DSP, average
                             // the wet L/R channels only. K: mono native output.
@@ -3646,6 +3687,17 @@ class MainActivity : Activity() {
             setOnCheckedChangeListener { _, checked -> audioCheckEnabled = checked }
         }
         panel.addView(checkSwitch,LinearLayout.LayoutParams(-1,dp(48)))
+        panel.addView(Button(this).apply {
+            text="STATO FLUSSO AUDIO"
+            setOnClickListener {
+                val detail="Cattura attuale: $captureRunning\n$liveFxStatus\n\n"+captureDiagSnapshot()
+                AlertDialog.Builder(this@MainActivity).setTitle("STATO FLUSSO AUDIO").setMessage(detail)
+                    .setPositiveButton("CHIUDI",null).setNeutralButton("COPIA"){_,_->
+                        val cb=getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                        cb.setPrimaryClip(android.content.ClipData.newPlainText("FREQUALIZER STATUS",detail))
+                    }.show()
+            }
+        },LinearLayout.LayoutParams(-1,dp(44)))
         val limiterTestNames = arrayOf("NORMALE (1558)", "A: LIMITER FX ON / -8 dB", "B: LIMITER FX BYPASS / -8 dB", "C: RAW PCM / SINGOLO TAP", "D: RAW PCM + LOW/MID/HIGH", "E: RAW + BANDS + SYNC/FADER", "F: RAW + BANDS + SINGLE TAP", "G: RAW + BANDS + INTEGER TAP", "H: RAW + MID/HIGH DIRECT", "L: AUDIO STORICO 1404 / SYNC ATTUALE", "M: L / -12 dB PRIMA DEL LIMITER", "N: M / +6 dB DOPO IL LIMITER", "O: M / +9 dB DOPO IL LIMITER", "P: N / DELAY NEUTRO - TONE OFF", "Q: P / FEEDBACK MODERATO", "R: P / CAMBIO EFFETTO RAPIDO", "S: R / LIMITER DOPO MAKEUP", "LABSOUND NATIVO: 3 FX")
         panel.addView(Button(this).apply {
             text = "TEST FX: " + limiterTestNames[limiterTestMode]
