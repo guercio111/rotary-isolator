@@ -189,6 +189,8 @@ fun main() {
     runPhase(40f);check(abs(phase.rawTapMs()-baseHistorical-40f)<0.1f)
     phase.setLimiterTestMode(14)
     runPhase(40f);check(abs(phase.rawTapMs()-baseHistorical-40f)<0.1f)
+    phase.setLimiterTestMode(15)
+    runPhase(40f);check(abs(phase.rawTapMs()-baseHistorical-40f)<0.1f)
     for(mode in 0..2) {
         check(neutralFeedback(mode,0)==0f)
         check(neutralFeedback(mode,90)==floatArrayOf(0.20f,0.67f,0.76f)[mode])
@@ -214,7 +216,7 @@ fun main() {
     check(firstHistoricalImpulse(96f)==96)
     check(firstHistoricalImpulse(48f,true)==48)
     check(firstHistoricalImpulse(96f,true)==96)
-    for(neutral in 1..2) {check(firstHistoricalImpulse(48f,true,neutral)==48);check(firstHistoricalImpulse(96f,true,neutral)==96)}
+    for(neutral in 1..3) {check(firstHistoricalImpulse(48f,true,neutral)==48);check(firstHistoricalImpulse(96f,true,neutral)==96)}
     // With feedback disabled and full-band SEND, neutral first echoes are
     // identical across the three modes and TONE positions at a common tap.
     fun neutralImpulse(mode:Int,tone:Int,profile:Int):ShortArray {
@@ -231,6 +233,32 @@ fun main() {
         check(expected[48]!=0.toShort())
         for(mode in 0..2)for(tone in listOf(0,50,100))check(neutralImpulse(mode,tone,profile).contentEquals(expected))
     }
+    // R is P with output-only presence; it must not change the first tap.
+    val pImpulse=neutralImpulse(1,50,1);val rImpulse=neutralImpulse(1,50,3)
+    check(rImpulse.indexOfFirst{it!=0.toShort()}==48)
+    check(rImpulse[48]>pImpulse[48])
+    check(abs(rImpulse.sum()-pImpulse.sum())<20)
+    fun presenceRatio(hz:Double):Double {
+        val shelf=NeutralReturnPresence(48000);var a=0.0;var b=0.0
+        repeat(48000){i->val x=sin(2.0*Math.PI*hz*i/48000.0).toFloat();val y=shelf.tick(x);if(i>=4800){a+=x.toDouble()*x;b+=y.toDouble()*y}}
+        return sqrt(b/a)
+    }
+    check(presenceRatio(100.0) in 0.999..1.005)
+    check(presenceRatio(12000.0) in 1.15..1.27)
+    // Compare actual raw tap and feedback history before the shelf, with feedback on.
+    fun neutralTrace(profile:Int):Pair<FloatArray,ShortArray> {
+        val engine=Historical1404Audio(48000)
+        val tr=RawTapTrace(1024)
+        tr.old.fill(48f);tr.next.fill(48f);tr.blend.fill(1f);tr.feedbackOld.fill(48f);tr.feedbackNext.fill(48f)
+        engine.sharedTrace=tr;engine.headroomTest=true;engine.makeupTest=true;engine.neutralVoicing=profile
+        val stages=FloatArray(5120);engine.stageProbe=stages;engine.stageProbeUpstream=true
+        val input=ShortArray(1024){i->(3500*sin(i*0.91)).toInt().toShort()};val output=ShortArray(1024)
+        repeat(50){engine.process(input,output,1024,0,50,20,20000,false,false,300,100,120f,true,300,8,500f,false,1,80,50,false,true,true)}
+        return Pair(stages,output)
+    }
+    val pTrace=neutralTrace(1);val rTrace=neutralTrace(3)
+    check(pTrace.first.contentEquals(rTrace.first))
+    check(!pTrace.second.contentEquals(rTrace.second))
     // Constant input: quiet signal stays linear with a 1/4 amplitude pad;
     // a loud signal drives L's limiter while M retains headroom.
     fun checkHistoricalPad(level:Int):Triple<Int,Float,Int> {
