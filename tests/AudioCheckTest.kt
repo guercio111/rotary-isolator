@@ -193,6 +193,13 @@ fun main() {
     runPhase(40f);check(abs(phase.rawTapMs()-baseHistorical-40f)<0.1f)
     phase.setLimiterTestMode(16)
     runPhase(40f);check(abs(phase.rawTapMs()-baseHistorical-40f)<0.1f)
+    phase.setLimiterTestMode(17)
+    runPhase(40f);check(abs(phase.rawTapMs()-baseHistorical-40f)<0.1f)
+    val guard=FeedbackHeadroom(48000)
+    repeat(48000){check(guard.tick(0.2f,0.3f)==0.3f)}
+    repeat(48000){guard.tick(0.7f,0.9f)}
+    check(abs(guard.tick(0.7f,0.9f)-0.3f)<0.003f)
+    guard.clear();check(guard.tick(0.2f,0.3f)==0.3f)
     for(mode in 0..2) {
         check(neutralFeedback(mode,0)==0f)
         check(neutralFeedback(mode,90)==floatArrayOf(0.20f,0.67f,0.76f)[mode])
@@ -237,6 +244,7 @@ fun main() {
     }
     // R must produce the exact P signal when the mode has not changed.
     for(mode in 0..2)for(tone in listOf(0,50,100))check(neutralImpulse(mode,tone,3).contentEquals(neutralImpulse(mode,tone,1)))
+    for(mode in 0..2)check(neutralImpulse(mode,50,5).contentEquals(neutralImpulse(mode,50,4)))
     // Long tap, populated ring: P clears it on a mode change; R preserves it.
     // Explicit RST must still clear it. A constant signal makes a dropout unambiguous.
     fun switchNeutral(profile:Int):Pair<ShortArray,ShortArray> {
@@ -260,6 +268,9 @@ fun main() {
     val protectedSwitch=switchNeutral(4)
     check(protectedSwitch.first.contentEquals(fast.first))
     check(protectedSwitch.second.contentEquals(fast.second))
+    val guardedSwitch=switchNeutral(5)
+    check(guardedSwitch.first.contentEquals(fast.first))
+    check(guardedSwitch.second.contentEquals(fast.second))
     // Constant input: quiet signal stays linear with a 1/4 amplitude pad;
     // a loud signal drives L's limiter while M retains headroom.
     fun checkHistoricalPad(level:Int):Triple<Int,Float,Int> {
@@ -319,7 +330,15 @@ fun main() {
         check(s.third==0L)
         check(s.first.all{abs(it.toInt())<=28837})
         if(mode==1 && period==64 && !bands)check(r.third>0L)
-        println("MAX_NEUTRAL mode=$mode period=$period midHigh=$bands R_clip=${r.third} S_clip=${s.third}")
+        val quietT=maxNeutral(5,mode,100,period,bands)
+        check(quietS.first.contentEquals(quietT.first))
+        val guarded=maxNeutral(5,mode,30000,period,bands)
+        check(guarded.third==0L)
+        val peakS=(0 until 1024).maxOf{abs(s.second[it*5+2])}
+        val peakT=(0 until 1024).maxOf{abs(guarded.second[it*5+2])}
+        if(mode==1 && !bands)check(peakT<peakS*0.8f)
+        if(mode==0 && !bands)check(s.first.contentEquals(guarded.first))
+        println("MAX_NEUTRAL mode=$mode period=$period midHigh=$bands R_clip=${r.third} S_clip=${s.third} T_clip=${guarded.third} S_tap_peak=$peakS T_tap_peak=$peakT")
     }
     // Observer must not alter PCM and must distinguish internal attenuation from final hard clipping.
     val stages=ReturnStageAudition(48000,2)

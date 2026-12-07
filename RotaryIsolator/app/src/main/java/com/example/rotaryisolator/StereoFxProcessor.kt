@@ -34,15 +34,15 @@ internal class StereoFxProcessor(private val sampleRate: Int, private val blockF
         else if (testMode >= 3 && rawWasActive) (rawCheck?.tapFrames ?: 0)*1000f/sampleRate else 0f
     fun requestDelayReset() { reset.set(true) }
     fun setLimiterTestMode(mode: Int) {
-        testMode = mode.coerceIn(0,16)
+        testMode = mode.coerceIn(0,17)
         val internalMode = if (testMode >= 3) 0 else testMode
         left.setLimiterTestMode(internalMode); right.setLimiterTestMode(internalMode)
     }
-    fun observedSafetyFraction(count: Int) = if (testMode in 9..16) ((historicalLeft?.observedSafetySamples ?: 0)+(historicalRight?.observedSafetySamples ?: 0))/(2f*count.coerceAtLeast(1)) else if (testMode >= 3) (rawCheck?.safetySamples ?: 0)/(2f*count.coerceAtLeast(1)) else (left.observedSafetySamples + right.observedSafetySamples) / (2f * count.coerceAtLeast(1))
+    fun observedSafetyFraction(count: Int) = if (testMode in 9..17) ((historicalLeft?.observedSafetySamples ?: 0)+(historicalRight?.observedSafetySamples ?: 0))/(2f*count.coerceAtLeast(1)) else if (testMode >= 3) (rawCheck?.safetySamples ?: 0)/(2f*count.coerceAtLeast(1)) else (left.observedSafetySamples + right.observedSafetySamples) / (2f * count.coerceAtLeast(1))
     fun beginAudioCheck(enabled: Boolean) { left.beginAudioCheck(enabled); right.beginAudioCheck(enabled) }
-    fun observedMinGain() = if (testMode in 9..16) minOf(historicalLeft?.observedMinGain ?: 1f,historicalRight?.observedMinGain ?: 1f) else if (testMode >= 3) 1f else minOf(left.observedMinGain, right.observedMinGain)
-    fun observedFraction(count: Int) = if (testMode in 9..16) ((historicalLeft?.observedLimited ?: 0)+(historicalRight?.observedLimited ?: 0))/(2f*count.coerceAtLeast(1)) else if (testMode >= 3) 0f else (left.observedLimited + right.observedLimited) / (2f * count.coerceAtLeast(1))
-    fun observedPrePeak() = if (testMode in 9..16) maxOf(historicalLeft?.observedPrePeak ?: 0f,historicalRight?.observedPrePeak ?: 0f) else if (testMode >= 3) rawPeak else maxOf(left.observedPrePeak, right.observedPrePeak)
+    fun observedMinGain() = if (testMode in 9..17) minOf(historicalLeft?.observedMinGain ?: 1f,historicalRight?.observedMinGain ?: 1f) else if (testMode >= 3) 1f else minOf(left.observedMinGain, right.observedMinGain)
+    fun observedFraction(count: Int) = if (testMode in 9..17) ((historicalLeft?.observedLimited ?: 0)+(historicalRight?.observedLimited ?: 0))/(2f*count.coerceAtLeast(1)) else if (testMode >= 3) 0f else (left.observedLimited + right.observedLimited) / (2f * count.coerceAtLeast(1))
+    fun observedPrePeak() = if (testMode in 9..17) maxOf(historicalLeft?.observedPrePeak ?: 0f,historicalRight?.observedPrePeak ?: 0f) else if (testMode >= 3) rawPeak else maxOf(left.observedPrePeak, right.observedPrePeak)
     fun observedRegenPeak() = if (testMode >= 3) 0f else maxOf(left.observedRegenPeak, right.observedRegenPeak)
     fun getFxPhaseDelayMs(): Float = left.getFxPhaseDelayMs()
     companion object {
@@ -106,7 +106,7 @@ internal class StereoFxProcessor(private val sampleRate: Int, private val blockF
         right.process(r, wr, count, mixPercent, roomSize, hpHz, lpHz, freeze, inputEnabled, fadeMs, delayMixPercent, delayBpm, delayEnabled, delayFadeMs, delayDivision, delayManualTimeMs, delayManualMode, delayMode, delayFeedbackPercent, delayTonePercent, fxLowEnabled, fxMidEnabled, fxHighEnabled, reverbLowEnabled, reverbMidEnabled, reverbHighEnabled, reverbFeedbackPercent, reverbDecayPercent, reverbColorPercent, delaySyncOffsetMs, fxPhaseOffsetMs, reverbBeatPercent)
         // Keep the entire normal engine running: no change to clock, phase,
         // history or feedback. Raw mode replaces only the audible stereo output.
-        if (testMode in 9..16) {
+        if (testMode in 9..17) {
             // Both historical channels receive the current engine's coordinates,
             // not their own clock. Native I/O, BPM, phase and UI stay untouched.
             val hl = historicalLeft ?: Historical1404Audio(sampleRate).also { historicalLeft = it }
@@ -125,7 +125,7 @@ internal class StereoFxProcessor(private val sampleRate: Int, private val blockF
                 hr.repeatProbe=request?.repeatRight
                 lastProbeRequest=request
             }
-            if (resetNow || previousRawMode !in 9..16 || (previousRawMode!=testMode && (previousRawMode>=13 || testMode>=13))) { hl.requestDelayReset(); hr.requestDelayReset() }
+            if (resetNow || previousRawMode !in 9..17 || (previousRawMode!=testMode && (previousRawMode>=13 || testMode>=13))) { hl.requestDelayReset(); hr.requestDelayReset() }
             hl.headroomTest = testMode >= 10; hr.headroomTest = testMode >= 10
             hl.makeupTest = testMode >= 11; hr.makeupTest = testMode >= 11
             hl.extraMakeupTest = testMode == 12; hr.extraMakeupTest = testMode == 12
@@ -143,7 +143,7 @@ internal class StereoFxProcessor(private val sampleRate: Int, private val blockF
         } else if (testMode >= 3) {
             val raw = rawCheck ?: RawSingleTap(sampleRate).also { rawCheck = it }
             val key = delayDivision.coerceIn(0,9) + (if (delayManualMode) 10 else 0)
-            if (!rawWasActive || resetNow || previousRawMode in 9..16 || (testMode < 5 && (key != rawKey || previousRawMode >= 5))) {
+            if (!rawWasActive || resetNow || previousRawMode in 9..17 || (testMode < 5 && (key != rawKey || previousRawMode >= 5))) {
                 val period = if (delayManualMode) delayManualTimeMs.coerceIn(30f, if (delayMode == 0) 500f else 8000f)
                     else 60000f/delayBpm.coerceIn(60f,180f)*RAW_BEATS[delayDivision.coerceIn(0,9)]
                 // Diagnostic tap intentionally fixed at entry: no interpolation,
@@ -324,6 +324,27 @@ internal class RawBandSelector(rate: Int) {
 internal fun neutralFeedback(mode:Int,percent:Int):Float {
     val cap=when(mode){0->0.20f;1->0.67f;else->0.76f}
     return cap*(percent.coerceIn(0,90)/90f)
+}
+// T: control regeneration only when input plus feedback exceeds nominal
+// buffer headroom. Peak envelopes avoid tracking individual waveform cycles;
+// smooth gain changes avoid sample-by-sample clipping. No spectral filter,
+// input attenuation, timing change or fixed cap on the user's feedback knob.
+internal class FeedbackHeadroom(private val sampleRate:Int) {
+    private val decay=exp(-1.0/(sampleRate*0.18)).toFloat()
+    private val attack=(1.0-exp(-1.0/(sampleRate*0.015))).toFloat()
+    private val release=(1.0-exp(-1.0/(sampleRate*0.35))).toFloat()
+    private var inputPeak=0f
+    private var feedbackPeak=0f
+    private var gain=1f
+    fun clear(){inputPeak=0f;feedbackPeak=0f;gain=1f}
+    fun tick(input:Float,feedback:Float):Float {
+        inputPeak=maxOf(abs(input),inputPeak*decay)
+        feedbackPeak=maxOf(abs(feedback),feedbackPeak*decay)
+        val available=(1f-inputPeak).coerceIn(0f,1f)
+        val target=if(feedbackPeak>available) available/feedbackPeak else 1f
+        gain+=(target-gain)*(if(target<gain)attack else release)
+        return feedback*gain
+    }
 }
 internal class Historical1404Audio(private val sampleRate: Int) {
     // Exact historical voicing from 5f2c9018; only tap coordinates are overridden.
@@ -549,6 +570,7 @@ internal class Historical1404Audio(private val sampleRate: Int) {
     // BPM tracking must scale with the selected delay: a fixed 2 ms deadband
     // hides meaningful tempo corrections on short divisions (especially 1/16 and 1/8).
     // Smooth mode/feedback/tone changes so coefficient jumps cannot excite the loop.
+    private val feedbackHeadroom = FeedbackHeadroom(sampleRate)
     private var smoothedDelayFeedback = 0f
     private var smoothedDelayInputGain = 0.68f
     private var smoothedDelayToneAlpha = 0f
@@ -621,6 +643,7 @@ internal class Historical1404Audio(private val sampleRate: Int) {
         smoothedReverbFilterHz = 14000f
         smoothedReverbDamping = exp((-2.0 * PI * 14000.0 / sampleRate).toFloat())
         delayBuffer.fill(0f)
+        feedbackHeadroom.clear()
         delayWriteIndex = 0
         delayResetRequested = false
         delayResetFadeOutRemaining = 0
@@ -732,7 +755,7 @@ internal class Historical1404Audio(private val sampleRate: Int) {
         // same-division beat-mode voicing switch, keep the already populated
         // ring instead of waiting a whole delay period for fresh samples.
         // Explicit resets, manual TIME and division changes retain old behavior.
-        val retainModeHistory = neutralVoicing in 3..4 && sharedTrace!=null && !delayManualMode && activeDelayDivision==delayDivision.coerceIn(0,9)
+        val retainModeHistory = neutralVoicing in 3..5 && sharedTrace!=null && !delayManualMode && activeDelayDivision==delayDivision.coerceIn(0,9)
         if (activeDelayMode != -1 && activeDelayMode != mode && !retainModeHistory) {
             delayResetFadeOutRemaining = delayResetFadeSamples
             delayResetFadeInRemaining = 0
@@ -1121,8 +1144,9 @@ internal class Historical1404Audio(private val sampleRate: Int) {
                 }
                 // Keep headroom in floating point instead of hard-clipping each
                 // feedback write; the return limiter remains the final safety boundary.
-                delayBuffer[safeWriteIndex] =
-                    delayInput * smoothedDelayInputGain + feedbackContribution
+                val injected = delayInput * smoothedDelayInputGain
+                val guardedFeedback = if(neutralVoicing==5) feedbackHeadroom.tick(injected,feedbackContribution) else feedbackContribution
+                delayBuffer[safeWriteIndex] = injected + guardedFeedback
                 if(probe!=null || fbProbe!=null || repeats!=null) probeInput=delayInput * smoothedDelayInputGain
             }
             if(probe!=null) probe.write(probeInput)
@@ -1147,6 +1171,7 @@ internal class Historical1404Audio(private val sampleRate: Int) {
                     // Flush both the feedback echo and its phase-history buffer
                     // at silence. Reverb state and the selected FX settings stay intact.
                     delayBuffer.fill(0f)
+                    feedbackHeadroom.clear()
                     delayWriteIndex = 0
                     delayToneState = 0f
                     delayFeedbackToneState = 0f
@@ -1193,11 +1218,11 @@ internal class Historical1404Audio(private val sampleRate: Int) {
             val makeupTarget = if (extraMakeupTest && makeupTest) extraMakeupTarget else if (makeupTest) 2f else 1f
             returnMakeup = if (returnMakeup < makeupTarget) minOf(makeupTarget,returnMakeup+returnMakeupStep) else maxOf(makeupTarget,returnMakeup-returnMakeupStep)
             val delayMagnitude = abs(delayReturn)
-            val detector = if(neutralVoicing==4) delayMagnitude*returnMakeup else delayMagnitude
-            val ceiling = if(neutralVoicing==4) 0.88f else 0.90f
+            val detector = if(neutralVoicing>=4) delayMagnitude*returnMakeup else delayMagnitude
+            val ceiling = if(neutralVoicing>=4) 0.88f else 0.90f
             val delayTargetGain = if (detector > ceiling) ceiling / detector else 1f
             delayLimiter = if (delayTargetGain < delayLimiter) delayTargetGain
-                else if(neutralVoicing==4) minOf(delayTargetGain,delayLimiter + (1f-delayLimiter)*0.002f)
+                else if(neutralVoicing>=4) minOf(delayTargetGain,delayLimiter + (1f-delayLimiter)*0.002f)
                 else delayLimiter + (1f - delayLimiter) * 0.002f
 
             observedMinGain = minOf(observedMinGain, delayLimiter)
