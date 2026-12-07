@@ -212,6 +212,73 @@ fun main() {
     check(abs(fir[256].toFloat()/fir[128]-0.60f)<0.002f)
     check(abs(iir[256].toFloat()/iir[128]-0.72f)<0.002f)
     check(fir.indexOfFirst{it!=0.toShort()}==128 && iir.indexOfFirst{it!=0.toShort()}==128)
+    // End-to-end audit of the production stereo processor, not an injected
+    // short synthetic trace: every actual beat division at native 48 kHz.
+    // These measurements use the already shipped 1597 source unchanged.
+    val actual=StereoFxProcessor(48000, historicalSelectableSend=true, restored1506Audio=true)
+    actual.setLimiterTestMode(17)
+    val auditIn=ShortArray(2048);val auditOut=ShortArray(2048)
+    val fractions=floatArrayOf(1f/16f,1f/8f,1f/4f,1f/2f,3f/4f,1f,2f,4f,8f,16f)
+    for(div in 0..9)for(effect in 1..2) {
+        fun auditBlock()=actual.process(auditIn,auditOut,1024,0,50,20,20000,false,false,300,100,120f,true,300,div,500f,false,effect,90,50,true,true,true)
+        actual.requestDelayReset()
+        auditIn.fill(0)
+        repeat(40){auditBlock()}
+        val period=(24000*fractions[div]).toInt()
+        val tapMs=actual.rawTapMs()
+        val echoes=IntArray(3)
+        var first=-1
+        var unexpected=0
+        auditIn[0]=20000
+        var offset=0
+        while(offset<=3*period) {
+            auditBlock()
+            auditIn.fill(0)
+            for(i in 0 until 1024){
+                val v=auditOut[2*i].toInt()
+                val j=offset+i
+                if(v!=0 && first<0)first=j
+                if(j==period)echoes[0]=v
+                else if(j==period*2)echoes[1]=v
+                else if(j==period*3)echoes[2]=v
+                else if(v!=0 && j<3*period)unexpected++
+            }
+            offset+=1024
+        }
+        println("PRODUCTION_1597 division=${fractions[div]} mode=$effect tap_ms=$tapMs first_frame=$first expected=$period echoes=${echoes.joinToString()} other_nonzero=$unexpected")
+        check(abs(tapMs-period/48f)<0.1f)
+        check(first==period)
+        check(echoes[0]>0 && echoes[1]>0)
+        if(effect==1)check(echoes[2]==0) else check(echoes[2]>0)
+        check(abs(echoes[1].toFloat()/echoes[0]-(if(effect==1)0.60f else 0.72f))<0.003f)
+        check(unexpected==0)
+    }
+    // The global mixer receives independent DRY and WET streams.
+    // Quantify pre-system-mixer coherent headroom (not the hardware output).
+    for(mode in 1..2)for(div in 5..9) {
+        actual.requestDelayReset()
+        val period=(24000*fractions[div]).toInt()
+        var pos=0
+        var wetEnergy=0.0;var dryEnergy=0.0;var sumEnergy=0.0;var sumPeak=0.0;var overs=0
+        while(pos<period*8+48000){
+            for(i in 0 until 1024){
+                val v=(30000*sin(2*PI*1000*(pos+i)/48000)).toInt().toShort()
+                auditIn[2*i]=v;auditIn[2*i+1]=v
+            }
+            actual.process(auditIn,auditOut,1024,0,50,20,20000,false,false,300,100,120f,true,300,div,500f,false,mode,90,50,true,true,true)
+            if(pos>=period*8){
+                for(i in 0 until 1024){
+                    val d=auditIn[2*i]/32768.0
+                    val w=auditOut[2*i]/32768.0
+                    dryEnergy+=d*d;wetEnergy+=w*w;sumEnergy+=(d+w)*(d+w)
+                    sumPeak=maxOf(sumPeak,abs(d+w));if(abs(d+w)>1)overs++
+                }
+            }
+            pos+=1024
+        }
+        println("COHERENT_1597 division=${fractions[div]} mode=$mode wet_dry_db=${10*log10(wetEnergy/dryEnergy)} sum_dry_db=${10*log10(sumEnergy/dryEnergy)} sum_peak=$sumPeak overs=$overs")
+        check(sumPeak>1.0)
+    }
     for(mode in 0..2) {
         check(neutralFeedback(mode,0)==0f)
         check(neutralFeedback(mode,90)==floatArrayOf(0.20f,0.67f,0.76f)[mode])
