@@ -26,7 +26,7 @@ jobs:
           SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           SDKMANAGER=$(find "$SDK_ROOT/cmdline-tools" -type f -name sdkmanager | head -n 1)
           yes | "$SDKMANAGER" --licenses || true
-          "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0"
+          "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
 
       - uses: gradle/actions/setup-gradle@v4
         with:
@@ -80,6 +80,8 @@ jobs:
           mkdir -p extracted/RotaryIsolator/app/src/main/assets
           cp DESIGNER_DEFAULT_LAYOUT.json extracted/RotaryIsolator/app/src/main/assets/frequalizer-default-tablet-layout.json
 
+      - name: Compile real LabSound kernels and validate native DSP
+        run: bash native/labsound/build.sh "$PWD/extracted/RotaryIsolator/app/src/main"
       - name: Configure internal audio capture and preserve popup through rotation
         run: |
           python3 - <<'PY'
