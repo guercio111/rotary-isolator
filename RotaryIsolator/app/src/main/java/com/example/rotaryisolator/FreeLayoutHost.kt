@@ -40,8 +40,10 @@ private class VisualBoundsFrame(
     // Keep button captions/numbers proportional when the editor stretches the
     // button body independently on the horizontal and vertical axes.
     private val baseTextSizePx = (content as? TextView)?.textSize ?: 0f
+    private val isPhaseCaption = content.contentDescription?.toString() == "FX phase caption"
+    private val isPhaseRail = content.contentDescription?.toString() == "Allineamento fase: riferimento MASTER verde e riferimento FX giallo"
     private val preserveTextAspectRatio =
-        content is TextView && (content is Button || content.isClickable || content.hasOnClickListeners())
+        content is TextView && (isPhaseCaption || content is Button || content.isClickable || content.hasOnClickListeners())
 
     init {
         clipChildren = false
@@ -88,7 +90,7 @@ private class VisualBoundsFrame(
             // resized frame. Scale its caption with one uniform factor only:
             // different X/Y factors would stretch or squash the glyphs.
             content.layout(0, 0, width, height)
-            val uniformTextScale = minOf(
+            val uniformTextScale = if (isPhaseCaption) 1f else minOf(
                 width.toFloat() / baseWidth.coerceAtLeast(1),
                 height.toFloat() / baseHeight.coerceAtLeast(1)
             ).coerceIn(0.1f, 4f)
@@ -111,8 +113,8 @@ private class VisualBoundsFrame(
         // while the actual button stayed short. Keep aspect ratio for rotary/custom
         // visual controls to prevent dials and circular controls from becoming oval.
         val canStretchIndependently =
-            content !is FreeLayoutVisualBoundsProvider &&
-                (content is Button || content.isClickable || content.hasOnClickListeners())
+            isPhaseRail || (content !is FreeLayoutVisualBoundsProvider &&
+                (content is Button || content.isClickable || content.hasOnClickListeners()))
         val scaleX: Float
         val scaleY: Float
         if (canStretchIndependently) {

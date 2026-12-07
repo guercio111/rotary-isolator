@@ -42,12 +42,15 @@ class Channel {
     lab::Biquad lowBand,highBand,dubFilter,toneLow,toneHigh;
     float previous=0,wet=0,regen=0,modeDub=0,l=1,m=1,h=1,toneDb=0;
     float alpha,bandAlpha;
-    int tail=0,fadeLength,coeffFrames=0;
+    int tail=0,fadeLength,coeffFrames=0,validHistory=0;
     bool started=false;
     static float tick(lab::Biquad& filter,float x){float y=0;filter.process(&x,&y,1);return y;}
     float tap(lab::DelayDSPKernel& kernel,float x,float age){
         kernel.setExternalDelayFrames(clamp(age,1.f,34.f*rate-2.f));
-        float y=0;kernel.process(lock,&x,&y,1);return y;
+        float y=0;kernel.process(lock,&x,&y,1);
+        // Invalidated history is never audible after reset. Avoid clearing three
+        // multi-megabyte buffers synchronously on the audio thread.
+        return std::ceil(clamp(age,1.f,34.f*rate-2.f))<=validHistory?y:0.f;
     }
 public:
     explicit Channel(float sr):rate(sr),ctx(sr),lock(&ctx),oldTap(34.0,sr),newTap(34.0,sr),feedbackTap(34.0,sr),feedbackHandoff(sr){
@@ -58,7 +61,7 @@ public:
         toneLow.setLowShelfParams(1000.0/(sr*.5),0);toneHigh.setHighShelfParams(3500.0/(sr*.5),0);
     }
     void clear(){
-        oldTap.reset();newTap.reset();feedbackTap.reset();feedbackHandoff.clear();
+        validHistory=0;feedbackHandoff.clear();
         lowBand.reset();highBand.reset();dubFilter.reset();toneLow.reset();toneHigh.reset();
         previous=wet=regen=modeDub=toneDb=0;l=m=h=1;tail=coeffFrames=0;started=false;
     }
@@ -72,7 +75,7 @@ public:
         if(!started){started=true;modeDub=mode==2?1.f:0.f;}
         if(!enabled&&!tail)reset();
         // 1603: more responsive controls without changing the mono routing.
-        const float target=(mode==0?.30f:(mode==1?.60f:.58f))*std::pow(clamp(fb,0,1),.65f);
+        const float target=(mode==0?.42f:(mode==1?.78f:.82f))*std::pow(clamp(fb,0,1),.65f);
         regen+=((active?target:0.f)-regen)*alpha;modeDub+=((mode==2?1.f:0.f)-modeDub)*alpha;wet+=((active&&!tail?std::pow(clamp(mix,0,1),.65f):0.f)-wet)*alpha;
         l+=((lo?1.f:0.f)-l)*bandAlpha;m+=((mi?1.f:0.f)-m)*bandAlpha;h+=((hi?1.f:0.f)-h)*bandAlpha;
         const float bass=tick(lowBand,x),treble=tick(highBand,x),middle=x-bass-treble;
@@ -80,10 +83,13 @@ public:
         const float filtered=tick(dubFilter,previous);
         const float feedback=previous+(filtered-previous)*modeDub;
         feedbackHandoff.update(std::max(1.f,feedbackAge-1.f),mode);
-        const float injection=(enabled&&!tail)?(.48f*send+(active?regen*feedbackHandoff.gain()*feedback:0.f)):0.f;
+        // Keep a strong repeat ratio while reserving linear headroom at high feedback.
+        const float drive=std::min(.48f,.86f*(1.f-regen));
+        const float injection=(enabled&&!tail)?(drive*send+(active?regen*feedbackHandoff.gain()*feedback:0.f)):0.f;
         const float a=tap(oldTap,injection,oldAge);
         const float b=tap(newTap,injection,newAge);
         previous=tap(feedbackTap,injection,feedbackHandoff.tapAge());
+        if(validHistory<int(34.f*rate))++validHistory;
         const float delayed=a+(b-a)*clamp(blend,0,1);
         toneDb+=(tone-toneDb)*alpha;
         if((coeffFrames++ & 31)==0){
@@ -244,9 +250,10 @@ int main(){
             }
             std::cout<<"LABSOUND mode="<<mode<<" period="<<period<<" first="<<first<<" amplitude="<<firstAmp<<" second="<<second<<" third="<<third<<" tail="<<maxTail<<std::endl;
             assert(first==period);
-            assert(std::abs(firstAmp-.24f)<.002f);
+            const float maxRegen=mode==0?.42f:(mode==1?.78f:.82f);
+            assert(std::abs(firstAmp-.5f*std::min(.48f,.86f*(1.f-maxRegen)))<.002f);
             assert(maxTail>.001f);
-            if(mode<2)assert(std::abs(second/firstAmp-(mode==0?.30f:.60f))<.003f);
+            if(mode<2)assert(std::abs(second/firstAmp-(mode==0?.42f:.78f))<.003f);
         }
     }
 }

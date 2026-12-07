@@ -970,6 +970,7 @@ class MainActivity : Activity() {
         // Precarica i due layout tablet del progetto definitivo solo nei profili ancora vuoti.
         // I layout già salvati dall'utente non vengono mai sovrascritti.
         seedDefaultTabletLayoutsIfNeeded()
+        restorePhaseFaderGeometryOnce()
         val freeHost = FreeLayoutHost(this, layoutProfile, uiLayoutProfileStore)
         freeLayoutHost = freeHost
         freeHost.setProjectActions(
@@ -2220,7 +2221,8 @@ class MainActivity : Activity() {
         // the hand stays at its selected phase after release. The yellow target
         // remains fixed, and the existing PITCH fader above is untouched.
         val fxPhaseTitle = label("FX PHASE JOG  •  MISURA…", 8f, colorDelay).apply {
-            gravity = Gravity.CENTER
+            contentDescription = "FX phase caption"
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
         }
         fxPhaseCaption = fxPhaseTitle
         refreshFxPhaseUi()
@@ -2694,6 +2696,35 @@ class MainActivity : Activity() {
      * Existing user profiles are preserved; only missing tablet orientations are initialized.
      * This touches the dedicated layout store only, never audio/DSP preferences.
      */
+    // Recover only the two affected controls from the user's definitive tablet project.
+    // No other saved positions, dimensions, or audio preferences are replaced.
+    private fun restorePhaseFaderGeometryOnce() {
+        val marker = getSharedPreferences("frequalizer_phase_geometry_repair", MODE_PRIVATE)
+        if (marker.getBoolean("v1", false)) return
+        try {
+            val root = org.json.JSONObject(assets.open("frequalizer-default-tablet-layout.json").bufferedReader(Charsets.UTF_8).use { it.readText() })
+            val profiles = root.getJSONObject("profiles")
+            val railId = "element_desc_allineamento_fase_riferimento_master_verde_e_riferimento_fx_giallo"
+            val captionId = "element_desc_fx_phase_caption"
+            for (profile in listOf(UiLayoutProfile.TABLET_LANDSCAPE, UiLayoutProfile.TABLET_PORTRAIT)) {
+                val saved = LinkedHashMap(uiLayoutProfileStore.load(profile))
+                if (saved.isEmpty()) return
+                val source = profiles.getJSONObject(profile.storageKey)
+                val oldCaptionId = if (profile == UiLayoutProfile.TABLET_LANDSCAPE) "element_path_1_1_1_0_0_3_4" else "element_path_1_2_0_0_1_2_2_4"
+                for ((id, oldId) in listOf(railId to railId, captionId to oldCaptionId)) {
+                    val item = source.getJSONObject(oldId)
+                    saved[id] = UiElementPlacement(id, item.getDouble("x").toFloat(), item.getDouble("y").toFloat(),
+                        item.getDouble("width").toFloat(), item.getDouble("height").toFloat(),
+                        item.optInt("zOrder", 0), item.optInt("sizePreset", 2), item.optBoolean("visible", true))
+                }
+                check(uiLayoutProfileStore.save(profile, saved.values))
+            }
+            marker.edit().putBoolean("v1", true).commit()
+        } catch (error: Exception) {
+            captureDiag("Phase fader geometry repair failed: ${error.message}")
+        }
+    }
+
     private fun seedDefaultTabletLayoutsIfNeeded() {
         val bootstrap = getSharedPreferences("frequalizer_designer_default_layout_seed_v1", MODE_PRIVATE)
         // One-time migration: Build 1301 could keep an older non-empty tablet profile
