@@ -1278,7 +1278,7 @@ internal class ReturnStageAudition(val rate:Int,val totalFrames:Int,val key:Stri
     fun summary():String {
         if(phaseTest) {
             check(frames==totalFrames)
-            return "1 somma originale 4 eco; 2 all-pass 1585/1587 (coefficiente 0.55); 3 stesso all-pass coefficiente 0.25; 4 stesso all-pass coefficiente 0.80; 5 all-pass 0.55 soltanto sulla seconda eco, terza e quarta inalterate. Ritardi interni identici al riferimento. Prima eco invariata, stessi livelli nominali delle eco successive. Ascolto a RMS uguale; nessun trattamento nel percorso live."
+            return "1 somma originale 4 eco; 2 all-pass completo di riferimento; 3 all-pass solo banda sotto 700 Hz; 4 all-pass solo banda 700-3500 Hz; 5 all-pass solo banda sopra 3500 Hz. Bande complementari a transizione graduale, non muri ideali. Stessi ritardi e coefficiente 0.55, prima eco invariata. Ascolto a RMS uguale. Nessuna modifica al percorso live."
         }
         if(overlapTest) {
             check(frames==totalFrames)
@@ -1461,16 +1461,42 @@ internal class EchoPhaseAllpass(delay:Int,private val coefficient:Float=0.55f) {
     }
 }
 
-// All-pass alternatives preserve the magnitude response of each later echo,
-// not the magnitude response of their sum. Each lane uses independent states.
-internal class EchoPhaseVariants(private val rate:Int) {
-    private fun ap(ms:Double,g:Float)=EchoPhaseAllpass(maxOf(1,(rate*ms/1000).roundToInt()),g)
-    private val low=Array(3){i->ap(doubleArrayOf(0.7,1.3,2.1)[i],0.25f)}
-    private val high=Array(3){i->ap(doubleArrayOf(0.7,1.3,2.1)[i],0.80f)}
-    private val secondOnly=ap(0.7,0.55f)
+// Three complementary bands. The original tap stays intact except for the
+// phase change of the selected band. All three corrections add up to the
+// broadband all-pass correction, with the same delay and coefficient.
+internal class EchoBandPhase(rate:Int,delay:Int) {
+    private val loStep=(1.0-exp(-2.0*Math.PI*minOf(700.0,rate*0.45)/rate)).toFloat()
+    private val hiStep=(1.0-exp(-2.0*Math.PI*minOf(3500.0,rate*0.48)/rate)).toFloat()
+    private var low=0f
+    private var lowHigh=0f
+    private val loAP=EchoPhaseAllpass(delay)
+    private val midAP=EchoPhaseAllpass(delay)
+    private val hiAP=EchoPhaseAllpass(delay)
+    var loDelta=0f
+        private set
+    var midDelta=0f
+        private set
+    var hiDelta=0f
+        private set
+    fun tick(x:Float) {
+        low+=loStep*(x-low)
+        lowHigh+=hiStep*(x-lowHigh)
+        val mid=lowHigh-low
+        val high=x-lowHigh
+        loDelta=loAP.tick(low)-low
+        midDelta=midAP.tick(mid)-mid
+        hiDelta=hiAP.tick(high)-high
+    }
+}
+internal class EchoPhaseVariants(rate:Int) {
+    private val b=EchoBandPhase(rate,maxOf(1,(rate*0.0007).roundToInt()))
+    private val c=EchoBandPhase(rate,maxOf(1,(rate*0.0013).roundToInt()))
+    private val d=EchoBandPhase(rate,maxOf(1,(rate*0.0021).roundToInt()))
     fun tick(a:Float,b:Float,c:Float,d:Float,out:FloatArray,j:Int) {
-        out[j]=a+low[0].tick(b)+low[1].tick(c)+low[2].tick(d)
-        out[j+1]=a+high[0].tick(b)+high[1].tick(c)+high[2].tick(d)
-        out[j+2]=a+secondOnly.tick(b)+c+d
+        this.b.tick(b);this.c.tick(c);this.d.tick(d)
+        val raw=a+b+c+d
+        out[j]=raw+this.b.loDelta+this.c.loDelta+this.d.loDelta
+        out[j+1]=raw+this.b.midDelta+this.c.midDelta+this.d.midDelta
+        out[j+2]=raw+this.b.hiDelta+this.c.hiDelta+this.d.hiDelta
     }
 }
