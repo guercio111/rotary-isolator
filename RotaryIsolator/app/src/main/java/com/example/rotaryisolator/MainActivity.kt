@@ -1043,6 +1043,11 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun scheduleFxSave() {
+        handler.removeCallbacks(saveUpdate)
+        handler.postDelayed(saveUpdate, 220L)
+    }
+
     private fun scheduleUpdate() {
         // Update DSP at display cadence; persist settings off the hot interaction path.
         // Give audio parameter changes priority over UI work and persistence.
@@ -1860,7 +1865,7 @@ class MainActivity : Activity() {
             { value ->
                 val previousMix = delayMix
                 delayMix = value.roundToInt().coerceIn(0,100)
-                scheduleUpdate()
+                scheduleFxSave()
                 // DELAY may be switched ON at zero level; opening the send later
                 // must start capture from this direct user interaction.
                 if (delayOn && previousMix == 0 && delayMix > 0) updateEffectsCapture(true)
@@ -2302,7 +2307,7 @@ class MainActivity : Activity() {
                         delayTimeDial?.setValueExternally(delayManualTimePercent)
                     }
                     paintModeButtons()
-                    save(); scheduleUpdate()
+                    scheduleFxSave()
                 }
             }
             modeViews.add(button)
@@ -2374,7 +2379,7 @@ class MainActivity : Activity() {
                     refreshFxPhaseUi()
                     fxBpmLastBeatIndex = Long.MIN_VALUE
                     paintDivisionButtons()
-                    save(); scheduleUpdate()
+                    scheduleFxSave()
                 }
             }
             divisionViews.add(button)
@@ -2455,13 +2460,13 @@ class MainActivity : Activity() {
 
         val delayFeedbackDial = RotaryControl(
             this, "FEEDBACK", delayFeedbackPercent.toFloat(), 0f, 90f, colorDelay,
-            { value -> delayFeedbackPercent = value.roundToInt().coerceIn(0,90); scheduleUpdate() },
+            { value -> delayFeedbackPercent = value.roundToInt().coerceIn(0,90); scheduleFxSave() },
             { "${delayFeedbackPercent}%" }, onEnd = { save() }, titleInside = false, spaciousText = true,
             wheelMultiplier = { if (mouseWheelAdjustOn) mouseWheelSensitivity else 1f }
         )
         val delayToneDial = RotaryControl(
             this, "TONE", delayTonePercent.toFloat(), 0f, 100f, colorDelay,
-            { value -> delayTonePercent = value.roundToInt().coerceIn(0,100); scheduleUpdate() },
+            { value -> delayTonePercent = value.roundToInt().coerceIn(0,100); scheduleFxSave() },
             { "${delayTonePercent}%" }, onEnd = { save() }, titleInside = false, spaciousText = true,
             wheelMultiplier = { if (mouseWheelAdjustOn) mouseWheelSensitivity else 1f }
         )

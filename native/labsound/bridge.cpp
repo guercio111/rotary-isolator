@@ -11,17 +11,20 @@ inline float clamp(float x,float lo,float hi){return std::max(lo,std::min(x,hi))
 class FeedbackHandoff {
     float age=0.f, level=1.f;
     int mode=-1;
-    const float step;
+    bool fading=false;
+    const float step, smallChange;
 public:
-    explicit FeedbackHandoff(float rate):step(1.f/std::max(1.f,std::round(rate*.002f))){}
-    void clear(){age=0.f;level=1.f;mode=-1;}
+    explicit FeedbackHandoff(float rate):step(1.f/std::max(1.f,std::round(rate*.002f))),smallChange(rate*.001f){}
+    void clear(){age=0.f;level=1.f;mode=-1;fading=false;}
     void update(float requested,int requestedMode){
         if(mode<0){age=requested;mode=requestedMode;level=1.f;return;}
-        const bool changed=std::abs(age-requested)>1e-4f || mode!=requestedMode;
-        if(changed){
+        const bool large=std::abs(age-requested)>smallChange || mode!=requestedMode;
+        if(!fading && level==1.f && large)fading=true;
+        if(fading){
             level=std::max(0.f,level-step);
-            if(level<=step*.001f){level=0.f;age=requested;mode=requestedMode;}
+            if(level<=step*.001f){level=0.f;age=requested;mode=requestedMode;fading=false;}
         } else {
+            if(!large)age=requested;
             level=std::min(1.f,level+step);
             if(level>=1.f-step*.001f)level=1.f;
         }
@@ -61,22 +64,23 @@ public:
     }
     void reset(){if(started && !tail)tail=fadeLength;}
     float process(float x,float oldAge,float newAge,float blend,float feedbackAge,bool enabled,int mode,float mix,float fb,float tone,bool lo,bool mi,bool hi){
-        // A closed SEND is an actual stopped delay session, not a muted
-        // output with a hidden, continuously accumulating feedback history.
+        // Keep the direct delay line primed at zero LEVEL for immediate
+        // reopening, but do not secretly regenerate echoes while closed.
+        // Only explicit OFF or RST clears history.
         const bool active=enabled && mix>0.f;
-        if(!started&&!active)return 0;
+        if(!started&&!enabled)return 0;
         if(!started){started=true;modeDub=mode==2?1.f:0.f;}
-        if(!active&&!tail)reset();
+        if(!enabled&&!tail)reset();
         // 1603: more responsive controls without changing the mono routing.
         const float target=(mode==0?.30f:(mode==1?.60f:.58f))*std::pow(clamp(fb,0,1),.65f);
-        regen+=(target-regen)*alpha;modeDub+=((mode==2?1.f:0.f)-modeDub)*alpha;wet+=((active&&!tail?std::pow(clamp(mix,0,1),.65f):0.f)-wet)*alpha;
+        regen+=((active?target:0.f)-regen)*alpha;modeDub+=((mode==2?1.f:0.f)-modeDub)*alpha;wet+=((active&&!tail?std::pow(clamp(mix,0,1),.65f):0.f)-wet)*alpha;
         l+=((lo?1.f:0.f)-l)*bandAlpha;m+=((mi?1.f:0.f)-m)*bandAlpha;h+=((hi?1.f:0.f)-h)*bandAlpha;
         const float bass=tick(lowBand,x),treble=tick(highBand,x),middle=x-bass-treble;
         const float send=bass*l+middle*m+treble*h;
         const float filtered=tick(dubFilter,previous);
         const float feedback=previous+(filtered-previous)*modeDub;
         feedbackHandoff.update(std::max(1.f,feedbackAge-1.f),mode);
-        const float injection=(active&&!tail)?(.48f*send+regen*feedbackHandoff.gain()*feedback):0.f;
+        const float injection=(enabled&&!tail)?(.48f*send+(active?regen*feedbackHandoff.gain()*feedback:0.f)):0.f;
         const float a=tap(oldTap,injection,oldAge);
         const float b=tap(newTap,injection,newAge);
         previous=tap(feedbackTap,injection,feedbackHandoff.tapAge());
@@ -141,7 +145,13 @@ int main(){
         assert(handoff.gain()<1 && handoff.tapAge()==ages[9]);
         for(int i=0;i<200;++i)handoff.update(ages[9],0);
         assert(handoff.gain()==1 && handoff.tapAge()==ages[9]);
-        std::cout<<"FEEDBACK_HANDOFF transitions="<<changes<<" settled=1 no_dual_tap=1"<<std::endl;
+        // Continuous small clock corrections must never suppress feedback.
+        for(int i=0;i<48000;++i){
+            const float a=ages[9]+float(i%32)*.1f;
+            handoff.update(a,0);
+            assert(handoff.gain()==1 && handoff.tapAge()==a);
+        }
+        std::cout<<"FEEDBACK_HANDOFF transitions="<<changes<<" settled=1 clock_jitter_gain=1"<<std::endl;
     }
     // Mono routing: exact duplicate WET even with unequal stereo source.
     {
@@ -157,31 +167,19 @@ int main(){
         assert(output[2*period]>4790 && output[2*period]<=4800);
         std::cout<<"MONO_LABSOUND first="<<output[2*period]<<" stereo_equal=1"<<std::endl;
     }
-    // A real zero SEND must not retain old audio or secretly record new
-    // audio. Verify both a normal closure and rapid reopening, all modes.
+    // LEVEL zero primes direct audio only, so opening is immediate even at
+    // the longest beat. Closed LEVEL must not accumulate feedback.
     for(int mode=0;mode<3;++mode)for(int period:{1500,24000,384000}){
         Channel c(48000);
         auto run=[&](float x,float mix){return c.process(x,period,period,1,period,true,mode,mix,1,0,true,true,true);};
-        for(int i=0;i<period+48000;++i)run(.25f,1);
-        // Keep feeding music while the send is closed.
-        for(int i=0;i<48000;++i){
-            const float y=run(.5f,0);
-            if(i>=384)assert(y==0);
-        }
-        // Open on silence: no sample from before/during closure may emerge.
-        for(int i=0;i<=2*period+1024;++i)assert(std::abs(run(0,1))<1e-8);
-        // Restore a fresh impulse after zero: exact chosen delay, no lost clock.
-        int first=-1;
-        for(int i=0;i<=period+64;++i){
-            const float y=run(i==0?.5f:0.f,1);
-            if(first<0&&std::abs(y)>1e-5)first=i;
-        }
-        assert(first==period);
-        // Rapid reopen while the 8ms reset fade is still in flight.
-        run(0,0);
-        for(int i=0;i<384;++i)run(0,1);
+        for(int i=0;i<period+48000;++i)assert(run(.25f,0)==0);
+        float peak=0;
+        for(int i=0;i<720;++i)peak=std::max(peak,std::abs(run(.25f,1)));
+        assert(peak>.07f && peak<.14f);
+        c.reset();
+        for(int i=0;i<384;++i)run(0,0);
         for(int i=0;i<=period+1024;++i)assert(std::abs(run(0,1))<1e-8);
-        std::cout<<"SEND_RESET mode="<<mode<<" period="<<period<<" residual=0 first="<<first<<std::endl;
+        std::cout<<"LEVEL_PRIMED mode="<<mode<<" period="<<period<<" peak_15ms="<<peak<<" explicit_reset_clean=1"<<std::endl;
     }
     // Real LabSound control sweeps with MID+HIGH (user's normal selection).
     // Windowed input bursts isolate repeat amplitude from phase overlap.
