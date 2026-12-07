@@ -124,8 +124,8 @@ class MainActivity : Activity() {
     }
     private fun manualDelayDivisionLabel(): String =
         String.format(java.util.Locale.US, "%.0f ms", if (delayManualMode) manualDelayTimeMs() else currentFxPeriodMs())
-    @Volatile private var delayMode = 2 // 0 SHORT DELAY, 1 LONG DELAY, 2 DUB ECHO
-    @Volatile private var selectedBeatFx = 2 // 0 SHORT, 1 LONG, 2 DUB ECHO, 3 REVERB
+    @Volatile private var delayMode = 2 // 1 DELAY, 2 ECHO; keep wide-range clock mode IDs
+    @Volatile private var selectedBeatFx = 2
     @Volatile private var delayMix = 0
     @Volatile private var delayFeedbackPercent = 0
     @Volatile private var delayTonePercent = 50
@@ -425,7 +425,7 @@ class MainActivity : Activity() {
         delayManualMode = prefs.getBoolean("dub_delay_manual_mode", false)
         delayManualTimePercent = prefs.getFloat("dub_delay_manual_time_percent", 50f).coerceIn(0f,100f)
         prefs.edit().putBoolean("dub_delay_division_v10", true).apply()
-        delayMode = prefs.getInt("dub_delay_mode", 2).coerceIn(0,2)
+        delayMode = prefs.getInt("dub_delay_mode", 2).coerceIn(1,2)
         // Clock corrections belong to the current track/session, never to the
         // installed APK or the previous recording. Do not restore stale pitch.
         delayBpmCorrection = 0f
@@ -434,7 +434,7 @@ class MainActivity : Activity() {
         delayTapBpm = 120f
         prefs.edit().remove("reverb_delay_bpm_correction")
             .remove("reverb_delay_bpm").remove("reverb_delay_tap_bpm").apply()
-        selectedBeatFx = prefs.getInt("beat_fx_selected", delayMode).coerceIn(0,2)
+        selectedBeatFx = delayMode
         val fadePlusThreeSecondsApplied = prefs.getBoolean("reverb_fade_plus3sec_v1", false)
         reverbFadeMs = (prefs.getInt("reverb_fade_ms", 1400) + if (fadePlusThreeSecondsApplied) 0 else 3000).coerceIn(300, 4000)
         if (!fadePlusThreeSecondsApplied) prefs.edit().putInt("reverb_fade_ms", reverbFadeMs).putBoolean("reverb_fade_plus3sec_v1", true).apply()
@@ -2225,11 +2225,11 @@ class MainActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
         }
-        val modeLabels = arrayOf("SHORT DELAY", "LONG DELAY", "DUB ECHO")
+        val modeLabels = arrayOf("DELAY", "ECHO")
         val modeViews = ArrayList<TextView>()
         fun paintModeButtons() {
             modeViews.forEachIndexed { index, button ->
-                val selected = selectedBeatFx == index
+                val selected = selectedBeatFx == index+1
                 button.background = android.graphics.drawable.GradientDrawable().apply {
                     cornerRadius = dp(4).toFloat()
                     setColor(if (selected) colorDelay else Color.rgb(55,62,72))
@@ -2249,10 +2249,10 @@ class MainActivity : Activity() {
                     // Preserve the actual manual delay time when changing voicing,
                     // then map it into the new effect's own TIME range.
                     val previousManualTimeMs = if (delayManualMode) manualDelayTimeMs() else 0f
-                    selectedBeatFx = index
-                    delayMode = index
+                    selectedBeatFx = index+1
+                    delayMode = index+1
                     if (delayManualMode) {
-                        delayManualTimePercent = timePercentForManualDelayMs(previousManualTimeMs, index)
+                        delayManualTimePercent = timePercentForManualDelayMs(previousManualTimeMs, index+1)
                         delayTimeDial?.setValueExternally(delayManualTimePercent)
                     }
                     paintModeButtons()
@@ -3466,7 +3466,7 @@ class MainActivity : Activity() {
     }
 
     @Volatile private var audioCheckEnabled = false
-    @Volatile private var limiterTestMode = 0
+    @Volatile private var limiterTestMode = 17
     @Volatile private var audioRouteTest = 0
     @Volatile private var activeAudioRouteLabel = "I STEREO"
     private val audioRouteNames = arrayOf("I: STEREO", "J: DOPPIO MONO (uscita stereo)", "K: MONO NATIVO Android")
@@ -3645,7 +3645,7 @@ class MainActivity : Activity() {
             setOnCheckedChangeListener { _, checked -> audioCheckEnabled = checked }
         }
         panel.addView(checkSwitch,LinearLayout.LayoutParams(-1,dp(48)))
-        val limiterTestNames = arrayOf("NORMALE (1558)", "A: LIMITER FX ON / -8 dB", "B: LIMITER FX BYPASS / -8 dB", "C: RAW PCM / SINGOLO TAP", "D: RAW PCM + LOW/MID/HIGH", "E: RAW + BANDS + SYNC/FADER", "F: RAW + BANDS + SINGLE TAP", "G: RAW + BANDS + INTEGER TAP", "H: RAW + MID/HIGH DIRECT", "L: AUDIO STORICO 1404 / SYNC ATTUALE", "M: L / -12 dB PRIMA DEL LIMITER", "N: M / +6 dB DOPO IL LIMITER", "O: M / +9 dB DOPO IL LIMITER", "P: N / DELAY NEUTRO - TONE OFF", "Q: P / FEEDBACK MODERATO", "R: P / CAMBIO EFFETTO RAPIDO", "S: R / LIMITER DOPO MAKEUP")
+        val limiterTestNames = arrayOf("NORMALE (1558)", "A: LIMITER FX ON / -8 dB", "B: LIMITER FX BYPASS / -8 dB", "C: RAW PCM / SINGOLO TAP", "D: RAW PCM + LOW/MID/HIGH", "E: RAW + BANDS + SYNC/FADER", "F: RAW + BANDS + SINGLE TAP", "G: RAW + BANDS + INTEGER TAP", "H: RAW + MID/HIGH DIRECT", "L: AUDIO STORICO 1404 / SYNC ATTUALE", "M: L / -12 dB PRIMA DEL LIMITER", "N: M / +6 dB DOPO IL LIMITER", "O: M / +9 dB DOPO IL LIMITER", "P: N / DELAY NEUTRO - TONE OFF", "Q: P / FEEDBACK MODERATO", "R: P / CAMBIO EFFETTO RAPIDO", "S: R / LIMITER DOPO MAKEUP", "NUOVO: DELAY / ECHO")
         panel.addView(Button(this).apply {
             text = "TEST FX: " + limiterTestNames[limiterTestMode]
             setOnClickListener {

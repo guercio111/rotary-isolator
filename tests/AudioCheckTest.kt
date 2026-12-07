@@ -193,6 +193,25 @@ fun main() {
     runPhase(40f);check(abs(phase.rawTapMs()-baseHistorical-40f)<0.1f)
     phase.setLimiterTestMode(16)
     runPhase(40f);check(abs(phase.rawTapMs()-baseHistorical-40f)<0.1f)
+    phase.setLimiterTestMode(17)
+    runPhase(40f);check(abs(phase.rawTapMs()-baseHistorical-40f)<0.1f)
+    // New effects: exact first repeat, finite FIR versus geometric IIR.
+    fun freshImpulse(echo:Boolean,fb:Int):ShortArray {
+        val engine=CleanBeatDelay(48000)
+        val trace=RawTapTrace(1024)
+        trace.old.fill(128f);trace.next.fill(128f);trace.blend.fill(1f);trace.feedbackOld.fill(128f);trace.feedbackNext.fill(128f)
+        val inp=ShortArray(1024);val out=ShortArray(1024)
+        fun tick(){out.fill(0);engine.process(inp,out,1024,trace,true,100,fb,50,echo,true,true,true)}
+        repeat(30){tick()};inp[0]=10000;tick();return out
+    }
+    val delayZero=freshImpulse(false,0);val echoZero=freshImpulse(true,0)
+    check(delayZero.contentEquals(echoZero));check(delayZero.indexOfFirst{it!=0.toShort()}==128)
+    val fir=freshImpulse(false,90);val iir=freshImpulse(true,90)
+    check(fir[128]>0 && fir[256]>0 && fir[384]==0.toShort())
+    check(iir[128]>0 && iir[256]>0 && iir[384]>0 && iir[512]>0)
+    check(abs(fir[256].toFloat()/fir[128]-0.60f)<0.002f)
+    check(abs(iir[256].toFloat()/iir[128]-0.72f)<0.002f)
+    check(fir.indexOfFirst{it!=0.toShort()}==128 && iir.indexOfFirst{it!=0.toShort()}==128)
     for(mode in 0..2) {
         check(neutralFeedback(mode,0)==0f)
         check(neutralFeedback(mode,90)==floatArrayOf(0.20f,0.67f,0.76f)[mode])
