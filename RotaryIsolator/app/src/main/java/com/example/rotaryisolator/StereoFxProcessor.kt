@@ -1210,13 +1210,14 @@ internal class Historical1404Audio(private val sampleRate: Int) {
 // Passive comparison of one exact stereo excerpt. Stages are captured at the
 // existing DSP boundaries, no altered output, no latency estimate or dry mix.
 // All playback variants share the same RMS, limited by the highest crest factor.
-internal class ReturnStageAudition(val rate:Int,val totalFrames:Int,val key:String="",val upstream:Boolean=false,val bufferProbe:Boolean=false,val feedbackTest:Boolean=false,val repeatTest:Boolean=false) {
+internal class ReturnStageAudition(val rate:Int,val totalFrames:Int,val key:String="",val upstream:Boolean=false,val bufferProbe:Boolean=false,val feedbackTest:Boolean=false,val repeatTest:Boolean=false,val overlapTest:Boolean=false) {
+    init { require(!overlapTest || repeatTest) }
     init { require(rate>0 && totalFrames>0 && (!feedbackTest || upstream && !bufferProbe && !repeatTest) && (!repeatTest || upstream && !bufferProbe)) }
     // Allocate on capture request (UI), not the realtime processing thread.
     val feedbackLeft=if(feedbackTest) FeedbackReadProbe(rate*34) else null
     val feedbackRight=if(feedbackTest) FeedbackReadProbe(rate*34) else null
-    val repeatLeft=if(repeatTest) RepeatSumProbe(rate*40) else null
-    val repeatRight=if(repeatTest) RepeatSumProbe(rate*40) else null
+    val repeatLeft=if(repeatTest) RepeatSumProbe(rate*40,rate,overlapTest) else null
+    val repeatRight=if(repeatTest) RepeatSumProbe(rate*40,rate,overlapTest) else null
     private val stride=if(upstream) 5 else 3
     val variants=if(upstream) 5 else 4
     private val data=FloatArray(totalFrames*2*stride)
@@ -1274,6 +1275,10 @@ internal class ReturnStageAudition(val rate:Int,val totalFrames:Int,val key:Stri
         return longArrayOf(limited,actualClip,nClip,oClip)
     }
     fun summary():String {
+        if(overlapTest) {
+            check(frames==totalFrames)
+            return "1 eco singola; 2 somma originale di quattro eco; 3 micro-offset solo sulle eco 2-4 (1 / 2.5 / 4 ms); 4 all-pass solo sulle eco 2-4; 5 attenuazione adattiva della coda quando correlata alla prima eco. Stesso livello RMS in ascolto. Prima eco e coordinate del clock identiche. Il quinto trattamento puo ridurre il livello reale della coda; non e ancora una modifica di produzione."
+        }
         if(repeatTest) {
             check(frames==totalFrames)
             return "1 prima eco isolata; 2 seconda eco isolata; 3 somma di due eco; 4 somma di quattro eco. Tutte senza ricircolo e con le attenuazioni del FEEDBACK. 5 buffer reale ricorsivo. Le eco finite usano il periodo fissato all'inizio e la lettura udibile corrente."
@@ -1373,11 +1378,19 @@ internal class FeedbackReadProbe(private val size:Int) {
 // Feed-forward finite echo train. Each tap reads only the original injected
 // SEND. No recursive writes, feedback filters or new clock. Compare the
 // individual echoes against their linear superposition at matched RMS.
-internal class RepeatSumProbe(private val size:Int) {
+internal class RepeatSumProbe(private val size:Int,private val rate:Int=48000,private val overlap:Boolean=false) {
     init { require(size>=8) }
     private val ring=FloatArray(size)
     private var write=0
     private var period=0f
+    private val phaseB=if(overlap) EchoPhaseAllpass(maxOf(1,(rate*0.0007).roundToInt())) else null
+    private val phaseC=if(overlap) EchoPhaseAllpass(maxOf(1,(rate*0.0013).roundToInt())) else null
+    private val phaseD=if(overlap) EchoPhaseAllpass(maxOf(1,(rate*0.0021).roundToInt())) else null
+    private val coherenceStep=(1.0-exp(-1.0/(rate*0.060))).toFloat()
+    private var anchorEnergy=0f
+    private var tailEnergy=0f
+    private var crossEnergy=0f
+    private var tailGain=1f
     private fun read(delay:Float):Float {
         // Never silently replace a too-long tap with a shorter delay.
         if(delay<1f || delay>(size-2).toFloat())return 0f
@@ -1396,11 +1409,43 @@ internal class RepeatSumProbe(private val size:Int) {
         val c=read(audible+2f*period)*g*g
         val d=read(audible+3f*period)*g*g*g
         stages[j]=a
-        stages[j+1]=b
-        stages[j+2]=a+b
-        stages[j+3]=a+b+c+d
-        stages[j+4]=actual
+        if(overlap) {
+            val tail=b+c+d
+            stages[j+1]=a+tail
+            stages[j+2]=a+read(audible+period+rate*0.001f)*g+
+                read(audible+2f*period+rate*0.0025f)*g*g+
+                read(audible+3f*period+rate*0.004f)*g*g*g
+            stages[j+3]=a+phaseB!!.tick(b)+phaseC!!.tick(c)+phaseD!!.tick(d)
+            anchorEnergy+=(a*a-anchorEnergy)*coherenceStep
+            tailEnergy+=(tail*tail-tailEnergy)*coherenceStep
+            crossEnergy+=(a*tail-crossEnergy)*coherenceStep
+            val correlation=(abs(crossEnergy)/sqrt(maxOf(1e-12f,anchorEnergy*tailEnergy))).coerceIn(0f,1f)
+            val target=(1f-0.65f*((correlation-0.25f)/0.75f).coerceIn(0f,1f))
+            // Silence leaves the tail unattenuated; no new gating of the first echo.
+            val desired=if(anchorEnergy<1e-7f || tailEnergy<1e-7f)1f else target
+            tailGain+=(desired-tailGain)*coherenceStep
+            stages[j+4]=a+tail*tailGain
+        } else {
+            stages[j+1]=b
+            stages[j+2]=a+b
+            stages[j+3]=a+b+c+d
+            stages[j+4]=actual
+        }
         ring[write]=input
         if(++write==size)write=0
+    }
+}
+
+// Unity-magnitude causal all-pass: different phase responses on later echoes,
+// never on the first beat-locked tap. For diagnostics only.
+internal class EchoPhaseAllpass(delay:Int) {
+    private val history=FloatArray(delay.coerceAtLeast(1))
+    private var cursor=0
+    fun tick(x:Float):Float {
+        val delayed=history[cursor]
+        val y=delayed-0.55f*x
+        history[cursor]=x+0.55f*y
+        if(++cursor==history.size)cursor=0
+        return y
     }
 }
