@@ -191,6 +191,8 @@ fun main() {
     runPhase(40f);check(abs(phase.rawTapMs()-baseHistorical-40f)<0.1f)
     phase.setLimiterTestMode(15)
     runPhase(40f);check(abs(phase.rawTapMs()-baseHistorical-40f)<0.1f)
+    phase.setLimiterTestMode(16)
+    runPhase(40f);check(abs(phase.rawTapMs()-baseHistorical-40f)<0.1f)
     for(mode in 0..2) {
         check(neutralFeedback(mode,0)==0f)
         check(neutralFeedback(mode,90)==floatArrayOf(0.20f,0.67f,0.76f)[mode])
@@ -246,7 +248,7 @@ fun main() {
         fun tick(mode:Int)=engine.process(input,output,1024,0,50,20,20000,false,false,300,100,120f,true,300,8,500f,false,mode,0,50,true,true,true)
         repeat(40){tick(1)}
         val before=output.copyOf();tick(2)
-        if(profile==3)check(output.contentEquals(before))
+        if(profile>=3)check(output.contentEquals(before))
         val changed=output.copyOf()
         engine.requestDelayReset();tick(2)
         return Pair(changed,output.copyOf())
@@ -255,6 +257,9 @@ fun main() {
     check(slow.first.last()==0.toShort())
     check(fast.first.all{it!=0.toShort()})
     check(fast.second.last()==0.toShort())
+    val protectedSwitch=switchNeutral(4)
+    check(protectedSwitch.first.contentEquals(fast.first))
+    check(protectedSwitch.second.contentEquals(fast.second))
     // Constant input: quiet signal stays linear with a 1/4 amplitude pad;
     // a loud signal drives L's limiter while M retains headroom.
     fun checkHistoricalPad(level:Int):Triple<Int,Float,Int> {
@@ -287,6 +292,35 @@ fun main() {
     check(abs(quietPad.first-4*quietPad.third)<=4)
     val loudPad=checkHistoricalPad(30000)
     check(loudPad.second<0.99f && loudPad.third<loudPad.first)
+    // Maximum SEND and FB: R versus S with exact coherent repeats.
+    // The test observes the raw tap, not just clipped PCM. The buffer must
+    // be identical and quiet audio bit-identical; only overloaded return changes.
+    fun maxNeutral(profile:Int,mode:Int,level:Int,period:Int,selectedBands:Boolean):Triple<ShortArray,FloatArray,Long> {
+        val engine=Historical1404Audio(48000)
+        val tr=RawTapTrace(1024)
+        tr.old.fill(period.toFloat());tr.next.fill(period.toFloat());tr.blend.fill(1f)
+        tr.feedbackOld.fill(period.toFloat());tr.feedbackNext.fill(period.toFloat())
+        engine.sharedTrace=tr;engine.headroomTest=true;engine.makeupTest=true;engine.neutralVoicing=profile
+        val stages=FloatArray(5120);engine.stageProbe=stages;engine.stageProbeUpstream=true
+        val input=ShortArray(1024){i->(level*sin(2.0*Math.PI*i/32.0)).toInt().toShort()}
+        val output=ShortArray(1024)
+        var clipped=0L
+        repeat(160){
+            engine.process(input,output,1024,0,50,20,20000,false,false,300,100,120f,true,300,8,500f,false,mode,90,50,!selectedBands,true,true)
+            clipped+=engine.observedSafetySamples.toLong()
+        }
+        return Triple(output,stages,clipped)
+    }
+    for(mode in 0..2)for(period in listOf(64,4096))for(bands in listOf(false,true)) {
+        val quietR=maxNeutral(3,mode,100,period,bands);val quietS=maxNeutral(4,mode,100,period,bands)
+        check(quietR.first.contentEquals(quietS.first))
+        val r=maxNeutral(3,mode,30000,period,bands);val s=maxNeutral(4,mode,30000,period,bands)
+        check(r.second.contentEquals(s.second))
+        check(s.third==0L)
+        check(s.first.all{abs(it.toInt())<=28837})
+        if(mode==1 && period==64 && !bands)check(r.third>0L)
+        println("MAX_NEUTRAL mode=$mode period=$period midHigh=$bands R_clip=${r.third} S_clip=${s.third}")
+    }
     // Observer must not alter PCM and must distinguish internal attenuation from final hard clipping.
     val stages=ReturnStageAudition(48000,2)
     check(!stages.offer(floatArrayOf(0.6f,0.4f,1.1f),floatArrayOf(-0.2f,-0.2f,-0.56f),1))

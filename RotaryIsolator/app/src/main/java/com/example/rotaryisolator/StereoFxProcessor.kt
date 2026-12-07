@@ -34,15 +34,15 @@ internal class StereoFxProcessor(private val sampleRate: Int, private val blockF
         else if (testMode >= 3 && rawWasActive) (rawCheck?.tapFrames ?: 0)*1000f/sampleRate else 0f
     fun requestDelayReset() { reset.set(true) }
     fun setLimiterTestMode(mode: Int) {
-        testMode = mode.coerceIn(0,15)
+        testMode = mode.coerceIn(0,16)
         val internalMode = if (testMode >= 3) 0 else testMode
         left.setLimiterTestMode(internalMode); right.setLimiterTestMode(internalMode)
     }
-    fun observedSafetyFraction(count: Int) = if (testMode in 9..15) ((historicalLeft?.observedSafetySamples ?: 0)+(historicalRight?.observedSafetySamples ?: 0))/(2f*count.coerceAtLeast(1)) else if (testMode >= 3) (rawCheck?.safetySamples ?: 0)/(2f*count.coerceAtLeast(1)) else (left.observedSafetySamples + right.observedSafetySamples) / (2f * count.coerceAtLeast(1))
+    fun observedSafetyFraction(count: Int) = if (testMode in 9..16) ((historicalLeft?.observedSafetySamples ?: 0)+(historicalRight?.observedSafetySamples ?: 0))/(2f*count.coerceAtLeast(1)) else if (testMode >= 3) (rawCheck?.safetySamples ?: 0)/(2f*count.coerceAtLeast(1)) else (left.observedSafetySamples + right.observedSafetySamples) / (2f * count.coerceAtLeast(1))
     fun beginAudioCheck(enabled: Boolean) { left.beginAudioCheck(enabled); right.beginAudioCheck(enabled) }
-    fun observedMinGain() = if (testMode in 9..15) minOf(historicalLeft?.observedMinGain ?: 1f,historicalRight?.observedMinGain ?: 1f) else if (testMode >= 3) 1f else minOf(left.observedMinGain, right.observedMinGain)
-    fun observedFraction(count: Int) = if (testMode in 9..15) ((historicalLeft?.observedLimited ?: 0)+(historicalRight?.observedLimited ?: 0))/(2f*count.coerceAtLeast(1)) else if (testMode >= 3) 0f else (left.observedLimited + right.observedLimited) / (2f * count.coerceAtLeast(1))
-    fun observedPrePeak() = if (testMode in 9..15) maxOf(historicalLeft?.observedPrePeak ?: 0f,historicalRight?.observedPrePeak ?: 0f) else if (testMode >= 3) rawPeak else maxOf(left.observedPrePeak, right.observedPrePeak)
+    fun observedMinGain() = if (testMode in 9..16) minOf(historicalLeft?.observedMinGain ?: 1f,historicalRight?.observedMinGain ?: 1f) else if (testMode >= 3) 1f else minOf(left.observedMinGain, right.observedMinGain)
+    fun observedFraction(count: Int) = if (testMode in 9..16) ((historicalLeft?.observedLimited ?: 0)+(historicalRight?.observedLimited ?: 0))/(2f*count.coerceAtLeast(1)) else if (testMode >= 3) 0f else (left.observedLimited + right.observedLimited) / (2f * count.coerceAtLeast(1))
+    fun observedPrePeak() = if (testMode in 9..16) maxOf(historicalLeft?.observedPrePeak ?: 0f,historicalRight?.observedPrePeak ?: 0f) else if (testMode >= 3) rawPeak else maxOf(left.observedPrePeak, right.observedPrePeak)
     fun observedRegenPeak() = if (testMode >= 3) 0f else maxOf(left.observedRegenPeak, right.observedRegenPeak)
     fun getFxPhaseDelayMs(): Float = left.getFxPhaseDelayMs()
     companion object {
@@ -106,7 +106,7 @@ internal class StereoFxProcessor(private val sampleRate: Int, private val blockF
         right.process(r, wr, count, mixPercent, roomSize, hpHz, lpHz, freeze, inputEnabled, fadeMs, delayMixPercent, delayBpm, delayEnabled, delayFadeMs, delayDivision, delayManualTimeMs, delayManualMode, delayMode, delayFeedbackPercent, delayTonePercent, fxLowEnabled, fxMidEnabled, fxHighEnabled, reverbLowEnabled, reverbMidEnabled, reverbHighEnabled, reverbFeedbackPercent, reverbDecayPercent, reverbColorPercent, delaySyncOffsetMs, fxPhaseOffsetMs, reverbBeatPercent)
         // Keep the entire normal engine running: no change to clock, phase,
         // history or feedback. Raw mode replaces only the audible stereo output.
-        if (testMode in 9..15) {
+        if (testMode in 9..16) {
             // Both historical channels receive the current engine's coordinates,
             // not their own clock. Native I/O, BPM, phase and UI stay untouched.
             val hl = historicalLeft ?: Historical1404Audio(sampleRate).also { historicalLeft = it }
@@ -125,7 +125,7 @@ internal class StereoFxProcessor(private val sampleRate: Int, private val blockF
                 hr.repeatProbe=request?.repeatRight
                 lastProbeRequest=request
             }
-            if (resetNow || previousRawMode !in 9..15 || (previousRawMode!=testMode && (previousRawMode>=13 || testMode>=13))) { hl.requestDelayReset(); hr.requestDelayReset() }
+            if (resetNow || previousRawMode !in 9..16 || (previousRawMode!=testMode && (previousRawMode>=13 || testMode>=13))) { hl.requestDelayReset(); hr.requestDelayReset() }
             hl.headroomTest = testMode >= 10; hr.headroomTest = testMode >= 10
             hl.makeupTest = testMode >= 11; hr.makeupTest = testMode >= 11
             hl.extraMakeupTest = testMode == 12; hr.extraMakeupTest = testMode == 12
@@ -143,7 +143,7 @@ internal class StereoFxProcessor(private val sampleRate: Int, private val blockF
         } else if (testMode >= 3) {
             val raw = rawCheck ?: RawSingleTap(sampleRate).also { rawCheck = it }
             val key = delayDivision.coerceIn(0,9) + (if (delayManualMode) 10 else 0)
-            if (!rawWasActive || resetNow || previousRawMode in 9..15 || (testMode < 5 && (key != rawKey || previousRawMode >= 5))) {
+            if (!rawWasActive || resetNow || previousRawMode in 9..16 || (testMode < 5 && (key != rawKey || previousRawMode >= 5))) {
                 val period = if (delayManualMode) delayManualTimeMs.coerceIn(30f, if (delayMode == 0) 500f else 8000f)
                     else 60000f/delayBpm.coerceIn(60f,180f)*RAW_BEATS[delayDivision.coerceIn(0,9)]
                 // Diagnostic tap intentionally fixed at entry: no interpolation,
@@ -732,7 +732,7 @@ internal class Historical1404Audio(private val sampleRate: Int) {
         // same-division beat-mode voicing switch, keep the already populated
         // ring instead of waiting a whole delay period for fresh samples.
         // Explicit resets, manual TIME and division changes retain old behavior.
-        val retainModeHistory = neutralVoicing==3 && sharedTrace!=null && !delayManualMode && activeDelayDivision==delayDivision.coerceIn(0,9)
+        val retainModeHistory = neutralVoicing in 3..4 && sharedTrace!=null && !delayManualMode && activeDelayDivision==delayDivision.coerceIn(0,9)
         if (activeDelayMode != -1 && activeDelayMode != mode && !retainModeHistory) {
             delayResetFadeOutRemaining = delayResetFadeSamples
             delayResetFadeInRemaining = 0
@@ -1188,17 +1188,22 @@ internal class Historical1404Audio(private val sampleRate: Int) {
             reverbLimiter = if (reverbTarget < reverbLimiter) reverbTarget
                 else reverbLimiter + (1f - reverbLimiter) * 0.002f
 
+            // S: account for makeup in the existing limiter detector. Keep
+            // all loop coefficients, input gain and quiet return gain identical to R.
+            val makeupTarget = if (extraMakeupTest && makeupTest) extraMakeupTarget else if (makeupTest) 2f else 1f
+            returnMakeup = if (returnMakeup < makeupTarget) minOf(makeupTarget,returnMakeup+returnMakeupStep) else maxOf(makeupTarget,returnMakeup-returnMakeupStep)
             val delayMagnitude = abs(delayReturn)
-            val delayTargetGain = if (delayMagnitude > 0.90f) 0.90f / delayMagnitude else 1f
+            val detector = if(neutralVoicing==4) delayMagnitude*returnMakeup else delayMagnitude
+            val ceiling = if(neutralVoicing==4) 0.88f else 0.90f
+            val delayTargetGain = if (detector > ceiling) ceiling / detector else 1f
             delayLimiter = if (delayTargetGain < delayLimiter) delayTargetGain
+                else if(neutralVoicing==4) minOf(delayTargetGain,delayLimiter + (1f-delayLimiter)*0.002f)
                 else delayLimiter + (1f - delayLimiter) * 0.002f
 
             observedMinGain = minOf(observedMinGain, delayLimiter)
             if(delayLimiter < 0.999f) observedLimited++
             observedPrePeak = maxOf(observedPrePeak, delayMagnitude)
-            // Same final headroom boundary as Build 907.
-            val makeupTarget = if (extraMakeupTest && makeupTest) extraMakeupTarget else if (makeupTest) 2f else 1f
-            returnMakeup = if (returnMakeup < makeupTarget) minOf(makeupTarget,returnMakeup+returnMakeupStep) else maxOf(makeupTarget,returnMakeup-returnMakeupStep)
+            // Keep the original final safety boundary, including the reverb sum.
             val combinedReturn = reverbReturn * reverbLimiter + delayReturn * delayLimiter * returnMakeup
             if(abs(combinedReturn)>0.90f) observedSafetySamples++
             val safe = combinedReturn.coerceIn(-0.90f, 0.90f)
