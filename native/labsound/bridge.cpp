@@ -5,12 +5,37 @@
 #include "internal/Biquad.h"
 namespace frequalizer {
 inline float clamp(float x,float lo,float hi){return std::max(lo,std::min(x,hi));}
+// Change the recirculation read only at zero loop gain. Never sum two
+// correlated feedback taps, slew through old audio, or change the BPM clock.
+// The existing audible old/new tap crossfade remains exactly as before.
+class FeedbackHandoff {
+    float age=0.f, level=1.f;
+    int mode=-1;
+    const float step;
+public:
+    explicit FeedbackHandoff(float rate):step(1.f/std::max(1.f,std::round(rate*.002f))){}
+    void clear(){age=0.f;level=1.f;mode=-1;}
+    void update(float requested,int requestedMode){
+        if(mode<0){age=requested;mode=requestedMode;level=1.f;return;}
+        const bool changed=std::abs(age-requested)>1e-4f || mode!=requestedMode;
+        if(changed){
+            level=std::max(0.f,level-step);
+            if(level<=step*.001f){level=0.f;age=requested;mode=requestedMode;}
+        } else {
+            level=std::min(1.f,level+step);
+            if(level>=1.f-step*.001f)level=1.f;
+        }
+    }
+    float tapAge()const{return age;}
+    float gain()const{return level*level*(3.f-2.f*level);}
+};
 // Real upstream kernels: separate audible reads and an unshifted feedback read.
 class Channel {
     const float rate;
     lab::AudioContext ctx;
     lab::ContextRenderLock lock;
     lab::DelayDSPKernel oldTap,newTap,feedbackTap;
+    FeedbackHandoff feedbackHandoff;
     lab::Biquad lowBand,highBand,dubFilter,toneLow,toneHigh;
     float previous=0,wet=0,regen=0,modeDub=0,l=1,m=1,h=1,toneDb=0;
     float alpha,bandAlpha;
@@ -22,7 +47,7 @@ class Channel {
         float y=0;kernel.process(lock,&x,&y,1);return y;
     }
 public:
-    explicit Channel(float sr):rate(sr),ctx(sr),lock(&ctx),oldTap(34.0,sr),newTap(34.0,sr),feedbackTap(34.0,sr){
+    explicit Channel(float sr):rate(sr),ctx(sr),lock(&ctx),oldTap(34.0,sr),newTap(34.0,sr),feedbackTap(34.0,sr),feedbackHandoff(sr){
         alpha=1-std::exp(-1.f/(sr*.015f));bandAlpha=1-std::exp(-1.f/(sr*.006f));fadeLength=std::max(1,int(sr*.008f));
         lowBand.setLowpassParams(250.0/(sr*.5),0);
         highBand.setHighpassParams(2500.0/(sr*.5),0);
@@ -30,7 +55,7 @@ public:
         toneLow.setLowShelfParams(1000.0/(sr*.5),0);toneHigh.setHighShelfParams(3500.0/(sr*.5),0);
     }
     void clear(){
-        oldTap.reset();newTap.reset();feedbackTap.reset();
+        oldTap.reset();newTap.reset();feedbackTap.reset();feedbackHandoff.clear();
         lowBand.reset();highBand.reset();dubFilter.reset();toneLow.reset();toneHigh.reset();
         previous=wet=regen=modeDub=toneDb=0;l=m=h=1;tail=coeffFrames=0;started=false;
     }
@@ -50,10 +75,11 @@ public:
         const float send=bass*l+middle*m+treble*h;
         const float filtered=tick(dubFilter,previous);
         const float feedback=previous+(filtered-previous)*modeDub;
-        const float injection=(active&&!tail)?(.48f*send+regen*feedback):0.f;
+        feedbackHandoff.update(std::max(1.f,feedbackAge-1.f),mode);
+        const float injection=(active&&!tail)?(.48f*send+regen*feedbackHandoff.gain()*feedback):0.f;
         const float a=tap(oldTap,injection,oldAge);
         const float b=tap(newTap,injection,newAge);
-        previous=tap(feedbackTap,injection,std::max(1.f,feedbackAge-1.f));
+        previous=tap(feedbackTap,injection,feedbackHandoff.tapAge());
         const float delayed=a+(b-a)*clamp(blend,0,1);
         toneDb+=(tone-toneDb)*alpha;
         if((coeffFrames++ & 31)==0){
@@ -91,6 +117,32 @@ public:
 #include <iostream>
 int main(){
     using frequalizer::Channel;
+    // Rapid beat / effect changes: old loop fades to zero before selecting
+    // the latest requested age, then recovers in 2 ms. No clock changes.
+    {
+        frequalizer::FeedbackHandoff handoff(48000);
+        const float ages[]={1499,2999,5999,11999,17999,23999,47999,95999,191999,383999};
+        handoff.update(ages[0],0);
+        assert(handoff.gain()==1 && handoff.tapAge()==ages[0]);
+        float prevGain=1,prevAge=ages[0];
+        int changes=0;
+        for(int i=0;i<12000;++i){
+            const int div=(i/35)%10,mode=(i/71)%3;
+            handoff.update(ages[div],mode);
+            const float g=handoff.gain(),a=handoff.tapAge();
+            assert(g>=0 && g<=1 && std::abs(g-prevGain)<.017f);
+            if(a!=prevAge){assert(g==0);++changes;}
+            prevGain=g;prevAge=a;
+        }
+        for(int i=0;i<200;++i)handoff.update(ages[9],2);
+        assert(changes>0 && handoff.tapAge()==ages[9] && handoff.gain()==1);
+        // Same beat, change FX: the single loop also transitions quietly.
+        handoff.update(ages[9],0);
+        assert(handoff.gain()<1 && handoff.tapAge()==ages[9]);
+        for(int i=0;i<200;++i)handoff.update(ages[9],0);
+        assert(handoff.gain()==1 && handoff.tapAge()==ages[9]);
+        std::cout<<"FEEDBACK_HANDOFF transitions="<<changes<<" settled=1 no_dual_tap=1"<<std::endl;
+    }
     // Mono routing: exact duplicate WET even with unequal stereo source.
     {
         frequalizer::Stereo fx(48000);
