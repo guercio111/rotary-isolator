@@ -36,18 +36,21 @@ public:
     }
     void reset(){if(started && !tail)tail=fadeLength;}
     float process(float x,float oldAge,float newAge,float blend,float feedbackAge,bool enabled,int mode,float mix,float fb,float tone,bool lo,bool mi,bool hi){
-        if(!started&&!enabled)return 0;
+        // A closed SEND is an actual stopped delay session, not a muted
+        // output with a hidden, continuously accumulating feedback history.
+        const bool active=enabled && mix>0.f;
+        if(!started&&!active)return 0;
         if(!started){started=true;modeDub=mode==2?1.f:0.f;}
-        if(!enabled&&!tail)reset();
+        if(!active&&!tail)reset();
         // 1603: more responsive controls without changing the mono routing.
         const float target=(mode==0?.30f:(mode==1?.60f:.58f))*std::pow(clamp(fb,0,1),.65f);
-        regen+=(target-regen)*alpha;modeDub+=((mode==2?1.f:0.f)-modeDub)*alpha;wet+=(std::pow(clamp(mix,0,1),.65f)-wet)*alpha;
+        regen+=(target-regen)*alpha;modeDub+=((mode==2?1.f:0.f)-modeDub)*alpha;wet+=((active&&!tail?std::pow(clamp(mix,0,1),.65f):0.f)-wet)*alpha;
         l+=((lo?1.f:0.f)-l)*bandAlpha;m+=((mi?1.f:0.f)-m)*bandAlpha;h+=((hi?1.f:0.f)-h)*bandAlpha;
         const float bass=tick(lowBand,x),treble=tick(highBand,x),middle=x-bass-treble;
         const float send=bass*l+middle*m+treble*h;
         const float filtered=tick(dubFilter,previous);
         const float feedback=previous+(filtered-previous)*modeDub;
-        const float injection=(enabled&&!tail)?(.48f*send+regen*feedback):0.f;
+        const float injection=(active&&!tail)?(.48f*send+regen*feedback):0.f;
         const float a=tap(oldTap,injection,oldAge);
         const float b=tap(newTap,injection,newAge);
         previous=tap(feedbackTap,injection,std::max(1.f,feedbackAge-1.f));
@@ -101,6 +104,32 @@ int main(){
         for(int i=0;i<n;++i)assert(output[2*i]==output[2*i+1]);
         assert(output[2*period]>4790 && output[2*period]<=4800);
         std::cout<<"MONO_LABSOUND first="<<output[2*period]<<" stereo_equal=1"<<std::endl;
+    }
+    // A real zero SEND must not retain old audio or secretly record new
+    // audio. Verify both a normal closure and rapid reopening, all modes.
+    for(int mode=0;mode<3;++mode)for(int period:{1500,24000,384000}){
+        Channel c(48000);
+        auto run=[&](float x,float mix){return c.process(x,period,period,1,period,true,mode,mix,1,0,true,true,true);};
+        for(int i=0;i<period+48000;++i)run(.25f,1);
+        // Keep feeding music while the send is closed.
+        for(int i=0;i<48000;++i){
+            const float y=run(.5f,0);
+            if(i>=384)assert(y==0);
+        }
+        // Open on silence: no sample from before/during closure may emerge.
+        for(int i=0;i<=2*period+1024;++i)assert(std::abs(run(0,1))<1e-8);
+        // Restore a fresh impulse after zero: exact chosen delay, no lost clock.
+        int first=-1;
+        for(int i=0;i<=period+64;++i){
+            const float y=run(i==0?.5f:0.f,1);
+            if(first<0&&std::abs(y)>1e-5)first=i;
+        }
+        assert(first==period);
+        // Rapid reopen while the 8ms reset fade is still in flight.
+        run(0,0);
+        for(int i=0;i<384;++i)run(0,1);
+        for(int i=0;i<=period+1024;++i)assert(std::abs(run(0,1))<1e-8);
+        std::cout<<"SEND_RESET mode="<<mode<<" period="<<period<<" residual=0 first="<<first<<std::endl;
     }
     // Real LabSound control sweeps with MID+HIGH (user's normal selection).
     // Windowed input bursts isolate repeat amplitude from phase overlap.

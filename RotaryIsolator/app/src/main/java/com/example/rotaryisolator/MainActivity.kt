@@ -320,6 +320,7 @@ class MainActivity : Activity() {
     private var wideLayout = false
     private var layoutRebuildPending = false
     private var resizeRebuild: Runnable? = null
+    private var lastUiConfiguration: Configuration? = null
     @Volatile private var uiGeneration=0
     @Volatile private var liveFxStatus="Flusso non ancora avviato"
     private var lastWindowWidthPx = 0
@@ -633,12 +634,24 @@ class MainActivity : Activity() {
         captureDiag("ACTIVITY onConfigurationChanged; config=${captureConfigSummary()}")
         val w = newConfig.screenWidthDp
         val h = newConfig.screenHeightDp
-        if (w > 0 && h > 0) {
-            phonePortrait = min(w, h) < 600
-            wideLayout = w > h
+        val old=lastUiConfiguration
+        val nextPhone=if(w>0 && h>0) min(w,h)<600 else phonePortrait
+        val nextWide=if(w>0 && h>0) w>h else wideLayout
+        // System inset / same-orientation configuration notifications must not
+        // reconstruct the entire Designer tree. Real orientation, density,
+        // typography and layout-profile changes still rebuild as before.
+        val profileChanged=old==null || nextPhone!=phonePortrait || nextWide!=wideLayout ||
+            old.orientation!=newConfig.orientation || old.densityDpi!=newConfig.densityDpi ||
+            old.fontScale!=newConfig.fontScale || old.layoutDirection!=newConfig.layoutDirection ||
+            old.uiMode!=newConfig.uiMode || (old.smallestScreenWidthDp<600)!=(newConfig.smallestScreenWidthDp<600)
+        if(profileChanged || !::container.isInitialized) {
+            phonePortrait=nextPhone
+            wideLayout=nextWide
+            lastWindowWidthPx=0
+            buildUi("configuration-profile")
+        } else {
+            captureDiag("UI CONFIG retained generation=$uiGeneration; same profile")
         }
-        lastWindowWidthPx = 0
-        buildUi()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -844,12 +857,13 @@ class MainActivity : Activity() {
         bpmButton?.text=if(bpmAnalyzerOn) "BPM STOP" else "BPM START"
         bpmButton?.background=bpmButtonBackground()
     }
-    private fun buildUi() {
+    private fun buildUi(reason:String="explicit") {
+        lastUiConfiguration=Configuration(resources.configuration)
         resizeRebuild?.let { handler.removeCallbacks(it) }
         resizeRebuild=null
         layoutRebuildPending=false
         uiGeneration++
-        captureDiag("UI REBUILD generation=$uiGeneration running=$captureRunning bpm=$bpmAnalyzerOn delay=$delayOn mode=$delayMode div=$delayDivision mix=$delayMix fb=$delayFeedbackPercent tone=$delayTonePercent")
+        captureDiag("UI REBUILD reason=$reason generation=$uiGeneration running=$captureRunning bpm=$bpmAnalyzerOn delay=$delayOn mode=$delayMode div=$delayDivision mix=$delayMix fb=$delayFeedbackPercent tone=$delayTonePercent")
         // Preserve the live Designer geometry before rebuilding the Android view tree.
         // The next host restores placements by stable source-tree IDs.
         freeLayoutHost?.saveProfile()
@@ -976,6 +990,7 @@ class MainActivity : Activity() {
                 val scaleChanged = abs(newPhoneScale-phoneUiScale) > 0.01f
                 val resized = lastWindowWidthPx > 0 &&
                     (abs(view.width-lastWindowWidthPx) > dp(12) || abs(view.height-lastWindowHeightPx) > dp(12))
+                if(resized)captureDiag("UI WINDOW generation=$uiGeneration old=${lastWindowWidthPx}x${lastWindowHeightPx} new=${view.width}x${view.height}")
                 lastWindowWidthPx=view.width
                 lastWindowHeightPx=view.height
                 if (newWide != wideLayout || newPhone != phonePortrait || resized || scaleChanged || layoutRebuildPending) {
@@ -993,7 +1008,7 @@ class MainActivity : Activity() {
                             phoneUiScale=newPhoneScale
                             wideLayout=newWide
                             phonePortrait=newPhone
-                            buildUi()
+                            buildUi("window-profile")
                         } else fitUiToWindow()
                     }
                     resizeRebuild=rebuild
@@ -1005,19 +1020,23 @@ class MainActivity : Activity() {
         // First lay out the reference composition, then detach its individual
         // controls into the full-window free host. The legacy rows/sections are
         // used only to calculate initial positions and are removed afterwards.
-        container.post {
-            root.post {
+        val currentRoot=root
+        currentContainer.post {
+            if(container !== currentContainer || root !== currentRoot) return@post
+            currentRoot.post {
+                if(container !== currentContainer || root !== currentRoot) return@post
                 fitUiToWindow()
                 freeHost.post {
-                    if (::container.isInitialized && root.parent === container && freeHost.parent === container) {
-                        freeHost.adoptLaidOutTree(root, root.scaleX.coerceAtLeast(0.01f))
+                    if (container === currentContainer && root === currentRoot && currentRoot.parent === currentContainer && freeHost.parent === currentContainer) {
+                        freeHost.adoptLaidOutTree(currentRoot, currentRoot.scaleX.coerceAtLeast(0.01f))
                         // Apply the same stable-ID migration used by manual JSON import,
                         // but only after every live control (including all Beat keyboard
                         // keys) has been adopted into the host. This makes first-launch
                         // preload identical to re-importing the exact same project.
                         freeHost.reloadProfile()
-                        container.removeView(root)
+                        currentContainer.removeView(currentRoot)
                         freeHost.bringToFront()
+                        captureDiag("UI ADOPT generation=$uiGeneration reason=$reason")
                     }
                 }
             }
@@ -1371,7 +1390,7 @@ class MainActivity : Activity() {
         } }
     }
 
-    private fun refreshUi(){ buildUi() }
+    private fun refreshUi(){ buildUi("control-refresh") }
 
     private fun resetAllControls(){
         for(i in 0..3){eq[i]=0f;previousEq[i]=0f;sectionPreviousEq[i]=0f}
