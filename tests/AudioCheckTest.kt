@@ -306,7 +306,24 @@ fun main() {
     val ovWarmed=ReturnStageAudition(1,1,upstream=true,repeatTest=true,overlapTest=true)
     repeat(40){check(!ovWarmed.offer(FloatArray(5){1f},FloatArray(5){1f},1))}
     check(ovWarmed.offer(FloatArray(5){2f},FloatArray(5){2f},1))
-    fun observedPcm(probe:Boolean,upstreamMode:Boolean=false,bufferMode:Boolean=false,feedbackMode:Boolean=false,repeatMode:Boolean=false,overlapMode:Boolean=false):ShortArray {
+    val apProbe=RepeatSumProbe(512,1000,true,true)
+    val apRef=RepeatSumProbe(512,1000,true)
+    val apOut=FloatArray(5);val apOriginal=FloatArray(5)
+    for(i in 0..200) {
+        val src=if(i==0)1f else 0f
+        apProbe.tick(src,8f,16f,0.5f,0f,apOut,0)
+        apRef.tick(src,8f,16f,0.5f,0f,apOriginal,0)
+        check(abs(apOut[0]-apOriginal[1])<1e-6f && abs(apOut[1]-apOriginal[3])<1e-6f)
+        if(i<24) check(apOut.all{it==(if(i==8)1f else 0f)})
+    }
+    val apVariants=EchoPhaseVariants(48000)
+    val apEnergy=DoubleArray(3);val apSamples=FloatArray(3)
+    repeat(4096){i->apVariants.tick(0f,if(i==0)1f else 0f,0f,0f,apSamples,0);for(k in 0..2)apEnergy[k]+=apSamples[k].toDouble()*apSamples[k]}
+    check(apEnergy.all{abs(it-1.0)<1e-5})
+    val apWarmed=ReturnStageAudition(1,1,upstream=true,repeatTest=true,overlapTest=true,phaseTest=true)
+    repeat(40){check(!apWarmed.offer(FloatArray(5){1f},FloatArray(5){1f},1))}
+    check(apWarmed.offer(FloatArray(5){2f},FloatArray(5){2f},1))
+    fun observedPcm(probe:Boolean,upstreamMode:Boolean=false,bufferMode:Boolean=false,feedbackMode:Boolean=false,repeatMode:Boolean=false,overlapMode:Boolean=false,phaseMode:Boolean=false):ShortArray {
         val engine=Historical1404Audio(48000)
         val tr=RawTapTrace(1024)
         tr.old.fill(48f);tr.next.fill(48f);tr.blend.fill(1f);tr.feedbackOld.fill(48f);tr.feedbackNext.fill(48f)
@@ -315,7 +332,7 @@ fun main() {
         engine.stageProbeUpstream=upstreamMode
         if(bufferMode)engine.readProbe=BufferReadProbe(48000*34)
         if(feedbackMode)engine.feedbackProbe=FeedbackReadProbe(48000*34)
-        if(repeatMode)engine.repeatProbe=RepeatSumProbe(48000*40,48000,overlapMode)
+        if(repeatMode)engine.repeatProbe=RepeatSumProbe(48000*40,48000,overlapMode,phaseMode)
         val inp=ShortArray(1024){i->(20000*sin(i*0.17)).toInt().toShort()};val out=ShortArray(1024)
         repeat(30){engine.process(inp,out,1024,0,50,20,20000,false,false,300,100,120f,true,300,8,500f,false,1,80,50,true,true,true)}
         return out
@@ -326,6 +343,7 @@ fun main() {
     check(observedPcm(true,true,false,true).contentEquals(observedPcm(false)))
     check(observedPcm(true,true,false,false,true).contentEquals(observedPcm(false)))
     check(observedPcm(true,true,false,false,true,true).contentEquals(observedPcm(false)))
+    check(observedPcm(true,true,false,false,true,true,true).contentEquals(observedPcm(false)))
     // The local audition aligns exact PCM across block boundaries, never
     // touches live samples, and uses one common gain for all three variants.
     val aud=DiagnosticAudition(48000,2,3)

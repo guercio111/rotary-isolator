@@ -3007,7 +3007,7 @@ class MainActivity : Activity() {
                                         handler.post { Toast.makeText(this,"Confronto stadi interrotto: impostazioni cambiate.",Toast.LENGTH_LONG).show() }
                                     } else if(processor.offerReturnStages(sample,count)) {
                                         stageReady=sample;stagePending=null
-                                        handler.post { Toast.makeText(this,if(sample.overlapTest) "Confronto pronto. Metti Morphe in pausa e apri ASCOLTA SOVRAPPOSIZIONE." else if(sample.repeatTest) "Confronto pronto. Metti Morphe in pausa e apri ASCOLTA RIPETIZIONI." else if(sample.feedbackTest) "Confronto pronto. Metti Morphe in pausa e apri ASCOLTA FEEDBACK." else if(sample.bufferProbe) "Confronto pronto. Metti Morphe in pausa e apri ASCOLTA LETTURE." else if(sample.upstream) "Stadi pronti. Metti Morphe in pausa e apri ASCOLTA BUFFER." else "Stadi pronti. Metti Morphe in pausa e apri ASCOLTA STADI WET.",Toast.LENGTH_LONG).show() }
+                                        handler.post { Toast.makeText(this,if(sample.phaseTest) "Confronto pronto. Metti Morphe in pausa e apri ASCOLTA ALL-PASS." else if(sample.overlapTest) "Confronto pronto. Metti Morphe in pausa e apri ASCOLTA SOVRAPPOSIZIONE." else if(sample.repeatTest) "Confronto pronto. Metti Morphe in pausa e apri ASCOLTA RIPETIZIONI." else if(sample.feedbackTest) "Confronto pronto. Metti Morphe in pausa e apri ASCOLTA FEEDBACK." else if(sample.bufferProbe) "Confronto pronto. Metti Morphe in pausa e apri ASCOLTA LETTURE." else if(sample.upstream) "Stadi pronti. Metti Morphe in pausa e apri ASCOLTA BUFFER." else "Stadi pronti. Metti Morphe in pausa e apri ASCOLTA STADI WET.",Toast.LENGTH_LONG).show() }
                                     }
                                 }
                             }
@@ -3490,7 +3490,7 @@ class MainActivity : Activity() {
     private var auditionPlayer: android.media.AudioTrack? = null
     private var auditionMutedTrack: android.media.AudioTrack? = null
     private fun auditionKey() = "$delayDivision/$delayMode/$historicalFxBands/$delayMix/$delayFeedbackPercent/$delayTonePercent/$delayManualMode/$fxLatencyEpoch/$limiterTestMode"
-    private fun beginStageCapture(upstream:Boolean=false,bufferProbe:Boolean=false,feedbackTest:Boolean=false,repeatTest:Boolean=false,overlapTest:Boolean=false) {
+    private fun beginStageCapture(upstream:Boolean=false,bufferProbe:Boolean=false,feedbackTest:Boolean=false,repeatTest:Boolean=false,overlapTest:Boolean=false,phaseTest:Boolean=false) {
         if(!captureRunning || limiterTestMode !in 11..12 || audioRouteTest!=0 || !delayOn || reverbOn) {
             Toast.makeText(this,"Serve Delay N oppure O attivo, STEREO, Reverb OFF.",Toast.LENGTH_LONG).show();return
         }
@@ -3499,8 +3499,8 @@ class MainActivity : Activity() {
         }
         if((feedbackTest || repeatTest) && (delayMode!=1 || delayDivision!=8)) { Toast.makeText(this,"Per questa prova scegli LONG e 8 beat.",Toast.LENGTH_LONG).show();return }
         stageReady=null
-        stagePending=ReturnStageAudition(48000,240000,auditionKey(),upstream,bufferProbe,feedbackTest,repeatTest,overlapTest)
-        Toast.makeText(this,if(overlapTest) "Confronto SOVRAPPOSIZIONE: 40 s riempimento + 5 s registrazione. Lascia i controlli invariati." else if(repeatTest) "Confronto RIPETIZIONI: 40 s riempimento + 5 s registrazione. Lascia i controlli invariati." else if(feedbackTest) "Confronto FEEDBACK: 40 s riempimento + 5 s registrazione. Lascia i controlli invariati." else if(bufferProbe) "Confronto letture: 18 s riempimento + 5 s registrazione. Lascia i controlli invariati." else if(upstream) "Registrazione buffer 5 secondi. Non cambiare i controlli." else "Registrazione stadi WET 5 secondi. Non cambiare i controlli.",Toast.LENGTH_LONG).show()
+        stagePending=ReturnStageAudition(48000,240000,auditionKey(),upstream,bufferProbe,feedbackTest,repeatTest,overlapTest,phaseTest)
+        Toast.makeText(this,if(phaseTest) "Confronto ALL-PASS: 40 s riempimento + 5 s registrazione. Lascia i controlli invariati." else if(overlapTest) "Confronto SOVRAPPOSIZIONE: 40 s riempimento + 5 s registrazione. Lascia i controlli invariati." else if(repeatTest) "Confronto RIPETIZIONI: 40 s riempimento + 5 s registrazione. Lascia i controlli invariati." else if(feedbackTest) "Confronto FEEDBACK: 40 s riempimento + 5 s registrazione. Lascia i controlli invariati." else if(bufferProbe) "Confronto letture: 18 s riempimento + 5 s registrazione. Lascia i controlli invariati." else if(upstream) "Registrazione buffer 5 secondi. Non cambiare i controlli." else "Registrazione stadi WET 5 secondi. Non cambiare i controlli.",Toast.LENGTH_LONG).show()
     }
     private fun beginAuditionCapture() {
         val latency=fxOutputLatencyMs
@@ -3554,18 +3554,18 @@ class MainActivity : Activity() {
             Toast.makeText(this,"Ascolto non riuscito: "+(t.message ?: "AudioTrack"),Toast.LENGTH_LONG).show()
         }
     }
-    private fun showStageAudition(upstream:Boolean=false,bufferProbe:Boolean=false,feedbackTest:Boolean=false,repeatTest:Boolean=false,overlapTest:Boolean=false) {
+    private fun showStageAudition(upstream:Boolean=false,bufferProbe:Boolean=false,feedbackTest:Boolean=false,repeatTest:Boolean=false,overlapTest:Boolean=false,phaseTest:Boolean=false) {
         val sample=stageReady
-        if(sample==null || sample.upstream!=upstream || sample.bufferProbe!=bufferProbe || sample.feedbackTest!=feedbackTest || sample.repeatTest!=repeatTest || sample.overlapTest!=overlapTest) {
+        if(sample==null || sample.upstream!=upstream || sample.bufferProbe!=bufferProbe || sample.feedbackTest!=feedbackTest || sample.repeatTest!=repeatTest || sample.overlapTest!=overlapTest || sample.phaseTest!=phaseTest) {
             Toast.makeText(this,if(stagePending!=null) "Registrazione in corso." else if(upstream) "Registra prima il buffer." else "Registra prima gli stadi WET.",Toast.LENGTH_LONG).show();return
         }
         val panel=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL;setPadding(dp(18),dp(10),dp(18),dp(10)) }
         val report=sample.summary()
         panel.addView(TextView(this).apply {text=(if(upstream) "Metti Morphe in pausa. Sorgente e SEND a confronto con il buffer e il TONE. Volume RMS uguale; nessuna somma con DRY.\n\n" else "Metti Morphe in pausa. Stesso estratto WET, stesso volume RMS. Nessuna somma con DRY.\n\n")+report})
-        val names=if(overlapTest) arrayOf("1 ECO SINGOLA","2 SOMMA ORIGINALE 4 ECO","3 MICRO-OFFSET ECO 2-4","4 FASE ALL-PASS ECO 2-4","5 CONTROLLO SOVRAPPOSIZIONE") else if(repeatTest) arrayOf("1 PRIMA ECO ISOLATA","2 SECONDA ECO ISOLATA","3 SOMMA DI 2 ECO","4 SOMMA DI 4 ECO","5 FB REALE") else if(feedbackTest) arrayOf("1 FB FISSO SENZA FILTRO","2 FB FISSO FILTRATO","3 FB MOBILE SENZA FILTRO","4 FB MOBILE FILTRATO","5 FB REALE") else if(bufferProbe) arrayOf("1 DRY","2 NO FB - FISSA","3 NO FB - MOBILE INTERA","4 NO FB - MOBILE INTERPOLATA","5 BUFFER REALE CON FB") else if(upstream) arrayOf("1 SORGENTE DRY","2 SEND BANDE","3 BUFFER LETTURA SINGOLA","4 BUFFER LETTURA MISCELATA","5 DOPO TONE") else arrayOf("1 PRIMA LIMITER","2 DOPO LIMITER","3 PRIMA TAGLIO FINALE","4 DOPO TAGLIO FINALE")
+        val names=if(phaseTest) arrayOf("1 SOMMA ORIGINALE","2 ALL-PASS 1585","3 ALL-PASS CORTO","4 ALL-PASS DOPPIO","5 ALL-PASS ALTERNATO") else if(overlapTest) arrayOf("1 ECO SINGOLA","2 SOMMA ORIGINALE 4 ECO","3 MICRO-OFFSET ECO 2-4","4 FASE ALL-PASS ECO 2-4","5 CONTROLLO SOVRAPPOSIZIONE") else if(repeatTest) arrayOf("1 PRIMA ECO ISOLATA","2 SECONDA ECO ISOLATA","3 SOMMA DI 2 ECO","4 SOMMA DI 4 ECO","5 FB REALE") else if(feedbackTest) arrayOf("1 FB FISSO SENZA FILTRO","2 FB FISSO FILTRATO","3 FB MOBILE SENZA FILTRO","4 FB MOBILE FILTRATO","5 FB REALE") else if(bufferProbe) arrayOf("1 DRY","2 NO FB - FISSA","3 NO FB - MOBILE INTERA","4 NO FB - MOBILE INTERPOLATA","5 BUFFER REALE CON FB") else if(upstream) arrayOf("1 SORGENTE DRY","2 SEND BANDE","3 BUFFER LETTURA SINGOLA","4 BUFFER LETTURA MISCELATA","5 DOPO TONE") else arrayOf("1 PRIMA LIMITER","2 DOPO LIMITER","3 PRIMA TAGLIO FINALE","4 DOPO TAGLIO FINALE")
         names.forEachIndexed { index,name -> panel.addView(Button(this).apply {text=name;setOnClickListener{playAuditionPcm(sample.render(index),sample.rate)}}) }
         panel.addView(Button(this).apply {text="STOP";setOnClickListener{stopAuditionPlayback()}})
-        val dlg=AlertDialog.Builder(this).setTitle(if(overlapTest) "SOVRAPPOSIZIONE — VOLUME UGUALE" else if(repeatTest) "RIPETIZIONI — VOLUME UGUALE" else if(feedbackTest) "FEEDBACK — VOLUME UGUALE" else if(bufferProbe) "LETTURE — VOLUME UGUALE" else if(upstream) "BUFFER — VOLUME UGUALE" else "STADI WET — VOLUME UGUALE").setView(ScrollView(this).apply{addView(panel)}).setNeutralButton("COPIA RISULTATO",null).setPositiveButton("CHIUDI",null).create()
+        val dlg=AlertDialog.Builder(this).setTitle(if(phaseTest) "ALL-PASS — VOLUME UGUALE" else if(overlapTest) "SOVRAPPOSIZIONE — VOLUME UGUALE" else if(repeatTest) "RIPETIZIONI — VOLUME UGUALE" else if(feedbackTest) "FEEDBACK — VOLUME UGUALE" else if(bufferProbe) "LETTURE — VOLUME UGUALE" else if(upstream) "BUFFER — VOLUME UGUALE" else "STADI WET — VOLUME UGUALE").setView(ScrollView(this).apply{addView(panel)}).setNeutralButton("COPIA RISULTATO",null).setPositiveButton("CHIUDI",null).create()
         dlg.setOnDismissListener { stopAuditionPlayback() }
         dlg.show()
         dlg.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
@@ -3692,6 +3692,8 @@ class MainActivity : Activity() {
         panel.addView(Button(this).apply {text="ASCOLTA RIPETIZIONI";setOnClickListener{showStageAudition(true,false,false,true)}},LinearLayout.LayoutParams(-1,dp(48)))
         panel.addView(Button(this).apply {text="REGISTRA SOVRAPPOSIZIONE (45 s)";setOnClickListener{beginStageCapture(true,false,false,true,true)}},LinearLayout.LayoutParams(-1,dp(48)))
         panel.addView(Button(this).apply {text="ASCOLTA SOVRAPPOSIZIONE";setOnClickListener{showStageAudition(true,false,false,true,true)}},LinearLayout.LayoutParams(-1,dp(48)))
+        panel.addView(Button(this).apply {text="REGISTRA ALL-PASS (45 s)";setOnClickListener{beginStageCapture(true,false,false,true,true,true)}},LinearLayout.LayoutParams(-1,dp(48)))
+        panel.addView(Button(this).apply {text="ASCOLTA ALL-PASS";setOnClickListener{showStageAudition(true,false,false,true,true,true)}},LinearLayout.LayoutParams(-1,dp(48)))
         val defaultsRow=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(8),dp(6),dp(8),dp(4))}
         defaultsRow.addView(label("DEFAULT SETTINGS ALL'AVVIO",13f,Color.WHITE),LinearLayout.LayoutParams(0,dp(46),1f))
         val defaultsSwitch=Switch(this).apply{

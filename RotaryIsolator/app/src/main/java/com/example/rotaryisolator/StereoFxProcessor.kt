@@ -1210,14 +1210,15 @@ internal class Historical1404Audio(private val sampleRate: Int) {
 // Passive comparison of one exact stereo excerpt. Stages are captured at the
 // existing DSP boundaries, no altered output, no latency estimate or dry mix.
 // All playback variants share the same RMS, limited by the highest crest factor.
-internal class ReturnStageAudition(val rate:Int,val totalFrames:Int,val key:String="",val upstream:Boolean=false,val bufferProbe:Boolean=false,val feedbackTest:Boolean=false,val repeatTest:Boolean=false,val overlapTest:Boolean=false) {
+internal class ReturnStageAudition(val rate:Int,val totalFrames:Int,val key:String="",val upstream:Boolean=false,val bufferProbe:Boolean=false,val feedbackTest:Boolean=false,val repeatTest:Boolean=false,val overlapTest:Boolean=false,val phaseTest:Boolean=false) {
+    init { require(!phaseTest || overlapTest) }
     init { require(!overlapTest || repeatTest) }
     init { require(rate>0 && totalFrames>0 && (!feedbackTest || upstream && !bufferProbe && !repeatTest) && (!repeatTest || upstream && !bufferProbe)) }
     // Allocate on capture request (UI), not the realtime processing thread.
     val feedbackLeft=if(feedbackTest) FeedbackReadProbe(rate*34) else null
     val feedbackRight=if(feedbackTest) FeedbackReadProbe(rate*34) else null
-    val repeatLeft=if(repeatTest) RepeatSumProbe(rate*40,rate,overlapTest) else null
-    val repeatRight=if(repeatTest) RepeatSumProbe(rate*40,rate,overlapTest) else null
+    val repeatLeft=if(repeatTest) RepeatSumProbe(rate*40,rate,overlapTest,phaseTest) else null
+    val repeatRight=if(repeatTest) RepeatSumProbe(rate*40,rate,overlapTest,phaseTest) else null
     private val stride=if(upstream) 5 else 3
     val variants=if(upstream) 5 else 4
     private val data=FloatArray(totalFrames*2*stride)
@@ -1275,6 +1276,10 @@ internal class ReturnStageAudition(val rate:Int,val totalFrames:Int,val key:Stri
         return longArrayOf(limited,actualClip,nClip,oClip)
     }
     fun summary():String {
+        if(phaseTest) {
+            check(frames==totalFrames)
+            return "1 somma originale 4 eco; 2 all-pass 1585 (campione 4); 3 all-pass corto; 4 due all-pass in cascata; 5 all-pass con coefficienti alternati. Prima eco invariata, stessi livelli nominali delle tre eco successive. Ascolto a RMS uguale; nessun trattamento nel percorso live."
+        }
         if(overlapTest) {
             check(frames==totalFrames)
             return "1 eco singola; 2 somma originale di quattro eco; 3 micro-offset solo sulle eco 2-4 (1 / 2.5 / 4 ms); 4 all-pass solo sulle eco 2-4; 5 attenuazione adattiva della coda quando correlata alla prima eco. Stesso livello RMS in ascolto. Prima eco e coordinate del clock identiche. Il quinto trattamento puo ridurre il livello reale della coda; non e ancora una modifica di produzione."
@@ -1378,7 +1383,7 @@ internal class FeedbackReadProbe(private val size:Int) {
 // Feed-forward finite echo train. Each tap reads only the original injected
 // SEND. No recursive writes, feedback filters or new clock. Compare the
 // individual echoes against their linear superposition at matched RMS.
-internal class RepeatSumProbe(private val size:Int,private val rate:Int=48000,private val overlap:Boolean=false) {
+internal class RepeatSumProbe(private val size:Int,private val rate:Int=48000,private val overlap:Boolean=false,private val phaseCompare:Boolean=false) {
     init { require(size>=8) }
     private val ring=FloatArray(size)
     private var write=0
@@ -1386,6 +1391,7 @@ internal class RepeatSumProbe(private val size:Int,private val rate:Int=48000,pr
     private val phaseB=if(overlap) EchoPhaseAllpass(maxOf(1,(rate*0.0007).roundToInt())) else null
     private val phaseC=if(overlap) EchoPhaseAllpass(maxOf(1,(rate*0.0013).roundToInt())) else null
     private val phaseD=if(overlap) EchoPhaseAllpass(maxOf(1,(rate*0.0021).roundToInt())) else null
+    private val phaseVariants=if(phaseCompare) EchoPhaseVariants(rate) else null
     private val coherenceStep=(1.0-exp(-1.0/(rate*0.060))).toFloat()
     private var anchorEnergy=0f
     private var tailEnergy=0f
@@ -1409,7 +1415,11 @@ internal class RepeatSumProbe(private val size:Int,private val rate:Int=48000,pr
         val c=read(audible+2f*period)*g*g
         val d=read(audible+3f*period)*g*g*g
         stages[j]=a
-        if(overlap) {
+        if(phaseCompare) {
+            stages[j]=a+b+c+d
+            stages[j+1]=a+phaseB!!.tick(b)+phaseC!!.tick(c)+phaseD!!.tick(d)
+            phaseVariants!!.tick(a,b,c,d,stages,j+2)
+        } else if(overlap) {
             val tail=b+c+d
             stages[j+1]=a+tail
             stages[j+2]=a+read(audible+period+rate*0.001f)*g+
@@ -1438,14 +1448,30 @@ internal class RepeatSumProbe(private val size:Int,private val rate:Int=48000,pr
 
 // Unity-magnitude causal all-pass: different phase responses on later echoes,
 // never on the first beat-locked tap. For diagnostics only.
-internal class EchoPhaseAllpass(delay:Int) {
+internal class EchoPhaseAllpass(delay:Int,private val coefficient:Float=0.55f) {
+    init { require(abs(coefficient)<1f) }
     private val history=FloatArray(delay.coerceAtLeast(1))
     private var cursor=0
     fun tick(x:Float):Float {
         val delayed=history[cursor]
-        val y=delayed-0.55f*x
-        history[cursor]=x+0.55f*y
+        val y=delayed-coefficient*x
+        history[cursor]=x+coefficient*y
         if(++cursor==history.size)cursor=0
         return y
+    }
+}
+
+// All-pass alternatives preserve the magnitude response of each later echo,
+// not the magnitude response of their sum. Each lane uses independent states.
+internal class EchoPhaseVariants(rate:Int) {
+    private fun ap(ms:Double,g:Float)=EchoPhaseAllpass(maxOf(1,(rate*ms/1000).roundToInt()),g)
+    private val short=Array(3){i->ap(doubleArrayOf(0.19,0.37,0.53)[i],0.55f)}
+    private val cascadeA=Array(3){i->ap(doubleArrayOf(0.7,1.3,2.1)[i],0.55f)}
+    private val cascadeB=Array(3){i->ap(doubleArrayOf(1.1,1.9,3.1)[i],-0.40f)}
+    private val alternating=Array(3){i->ap(doubleArrayOf(0.7,1.3,2.1)[i],floatArrayOf(-0.65f,0.65f,-0.65f)[i])}
+    fun tick(a:Float,b:Float,c:Float,d:Float,out:FloatArray,j:Int) {
+        out[j]=a+short[0].tick(b)+short[1].tick(c)+short[2].tick(d)
+        out[j+1]=a+cascadeB[0].tick(cascadeA[0].tick(b))+cascadeB[1].tick(cascadeA[1].tick(c))+cascadeB[2].tick(cascadeA[2].tick(d))
+        out[j+2]=a+alternating[0].tick(b)+alternating[1].tick(c)+alternating[2].tick(d)
     }
 }
