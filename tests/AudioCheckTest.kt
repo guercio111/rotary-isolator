@@ -185,15 +185,25 @@ fun main() {
     runPhase(40f);check(abs(phase.rawTapMs()-baseHistorical-40f)<0.1f)
     phase.setLimiterTestMode(12)
     runPhase(40f);check(abs(phase.rawTapMs()-baseHistorical-40f)<0.1f)
+    phase.setLimiterTestMode(13)
+    runPhase(40f);check(abs(phase.rawTapMs()-baseHistorical-40f)<0.1f)
+    phase.setLimiterTestMode(14)
+    runPhase(40f);check(abs(phase.rawTapMs()-baseHistorical-40f)<0.1f)
+    for(mode in 0..2) {
+        check(neutralFeedback(mode,0)==0f)
+        check(neutralFeedback(mode,90)==floatArrayOf(0.20f,0.67f,0.76f)[mode])
+        check((1..90).all{neutralFeedback(mode,it)>neutralFeedback(mode,it-1)})
+    }
     // Direct impulse: after silent warmup, an external fixed tap changes
     // the first nonzero sample by exactly the difference in requested ages.
-    fun firstHistoricalImpulse(age:Float, pad:Boolean=false):Int {
+    fun firstHistoricalImpulse(age:Float, pad:Boolean=false,neutral:Int=0):Int {
         val engine=Historical1404Audio(48000)
         val tr=RawTapTrace(1024)
         tr.old.fill(age);tr.next.fill(age);tr.blend.fill(1f)
         tr.feedbackOld.fill(age);tr.feedbackNext.fill(age)
         engine.sharedTrace=tr
         engine.headroomTest=pad
+        engine.neutralVoicing=neutral
         val inp=ShortArray(1024);val out=ShortArray(1024)
         fun tick()=engine.process(inp,out,1024,0,50,20,20000,false,false,300,100,120f,true,300,8,500f,false,1,0,50,true,true,true)
         repeat(30){tick()}
@@ -204,6 +214,23 @@ fun main() {
     check(firstHistoricalImpulse(96f)==96)
     check(firstHistoricalImpulse(48f,true)==48)
     check(firstHistoricalImpulse(96f,true)==96)
+    for(neutral in 1..2) {check(firstHistoricalImpulse(48f,true,neutral)==48);check(firstHistoricalImpulse(96f,true,neutral)==96)}
+    // With feedback disabled and full-band SEND, neutral first echoes are
+    // identical across the three modes and TONE positions at a common tap.
+    fun neutralImpulse(mode:Int,tone:Int,profile:Int):ShortArray {
+        val engine=Historical1404Audio(48000)
+        val tr=RawTapTrace(1024)
+        tr.old.fill(48f);tr.next.fill(48f);tr.blend.fill(1f);tr.feedbackOld.fill(48f);tr.feedbackNext.fill(48f)
+        engine.sharedTrace=tr;engine.headroomTest=true;engine.makeupTest=true;engine.neutralVoicing=profile
+        val input=ShortArray(1024);val output=ShortArray(1024)
+        fun tick()=engine.process(input,output,1024,0,50,20,20000,false,false,300,100,120f,true,300,8,500f,false,mode,0,tone,true,true,true)
+        repeat(30){tick()};input[0]=10000;tick();return output
+    }
+    for(profile in 1..2) {
+        val expected=neutralImpulse(0,0,profile)
+        check(expected[48]!=0.toShort())
+        for(mode in 0..2)for(tone in listOf(0,50,100))check(neutralImpulse(mode,tone,profile).contentEquals(expected))
+    }
     // Constant input: quiet signal stays linear with a 1/4 amplitude pad;
     // a loud signal drives L's limiter while M retains headroom.
     fun checkHistoricalPad(level:Int):Triple<Int,Float,Int> {
