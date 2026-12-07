@@ -189,6 +189,8 @@ fun main() {
     runPhase(40f);check(abs(phase.rawTapMs()-baseHistorical-40f)<0.1f)
     phase.setLimiterTestMode(14)
     runPhase(40f);check(abs(phase.rawTapMs()-baseHistorical-40f)<0.1f)
+    phase.setLimiterTestMode(15)
+    runPhase(40f);check(abs(phase.rawTapMs()-baseHistorical-40f)<0.1f)
     for(mode in 0..2) {
         check(neutralFeedback(mode,0)==0f)
         check(neutralFeedback(mode,90)==floatArrayOf(0.20f,0.67f,0.76f)[mode])
@@ -231,6 +233,28 @@ fun main() {
         check(expected[48]!=0.toShort())
         for(mode in 0..2)for(tone in listOf(0,50,100))check(neutralImpulse(mode,tone,profile).contentEquals(expected))
     }
+    // R must produce the exact P signal when the mode has not changed.
+    for(mode in 0..2)for(tone in listOf(0,50,100))check(neutralImpulse(mode,tone,3).contentEquals(neutralImpulse(mode,tone,1)))
+    // Long tap, populated ring: P clears it on a mode change; R preserves it.
+    // Explicit RST must still clear it. A constant signal makes a dropout unambiguous.
+    fun switchNeutral(profile:Int):Pair<ShortArray,ShortArray> {
+        val engine=Historical1404Audio(48000)
+        val tr=RawTapTrace(1024)
+        tr.old.fill(4096f);tr.next.fill(4096f);tr.blend.fill(1f);tr.feedbackOld.fill(4096f);tr.feedbackNext.fill(4096f)
+        engine.sharedTrace=tr;engine.headroomTest=true;engine.makeupTest=true;engine.neutralVoicing=profile
+        val input=ShortArray(1024){3000};val output=ShortArray(1024)
+        fun tick(mode:Int)=engine.process(input,output,1024,0,50,20,20000,false,false,300,100,120f,true,300,8,500f,false,mode,0,50,true,true,true)
+        repeat(40){tick(1)}
+        val before=output.copyOf();tick(2)
+        if(profile==3)check(output.contentEquals(before))
+        val changed=output.copyOf()
+        engine.requestDelayReset();tick(2)
+        return Pair(changed,output.copyOf())
+    }
+    val slow=switchNeutral(1);val fast=switchNeutral(3)
+    check(slow.first.last()==0.toShort())
+    check(fast.first.all{it!=0.toShort()})
+    check(fast.second.last()==0.toShort())
     // Constant input: quiet signal stays linear with a 1/4 amplitude pad;
     // a loud signal drives L's limiter while M retains headroom.
     fun checkHistoricalPad(level:Int):Triple<Int,Float,Int> {
