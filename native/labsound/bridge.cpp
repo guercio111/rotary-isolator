@@ -64,15 +64,18 @@ public:
     }
 };
 class Stereo {
-    Channel left,right;
+    Channel left;
 public:
-    explicit Stereo(float sr):left(sr),right(sr){}
-    void reset(){left.reset();right.reset();}
+    explicit Stereo(float sr):left(sr){}
+    void reset(){left.reset();}
     void process(const int16_t* in,int16_t* out,int n,const float* oldAge,const float* newAge,const float* blend,const float* feedbackAge,bool enabled,int mode,int mix,int feedback,int tone,bool lo,bool mi,bool hi){
         const float m=clamp(mix/100.f,0,1),fb=clamp(feedback/90.f,0,1),t=clamp((tone-50)/50.f,-1,1);
         for(int i=0;i<n;++i){
-            const float a=left.process(in[2*i]/32768.f,oldAge[i],newAge[i],blend[i],feedbackAge[i],enabled,mode,m,fb,t,lo,mi,hi);
-            const float b=right.process(in[2*i+1]/32768.f,oldAge[i],newAge[i],blend[i],feedbackAge[i],enabled,mode,m,fb,t,lo,mi,hi);
+            // 1600 clean baseline, mono send and a single LabSound delay loop.
+            // Dry playback is external; existing reverb return remains untouched.
+            const float mono=(float(in[2*i])+float(in[2*i+1]))/65536.f;
+            const float a=left.process(mono,oldAge[i],newAge[i],blend[i],feedbackAge[i],enabled,mode,m,fb,t,lo,mi,hi);
+            const float b=a;
             out[2*i]=int16_t(clamp(out[2*i]/32768.f+a,-.90f,.90f)*32767.f);
             out[2*i+1]=int16_t(clamp(out[2*i+1]/32768.f+b,-.90f,.90f)*32767.f);
         }
@@ -84,6 +87,20 @@ public:
 #include <iostream>
 int main(){
     using frequalizer::Channel;
+    // Mono routing: exact duplicate WET even with unequal stereo source.
+    {
+        frequalizer::Stereo fx(48000);
+        constexpr int n=1024,period=128;
+        int16_t input[2*n]={},output[2*n]={};
+        float a[n],b[n],blend[n],fb[n];
+        for(int i=0;i<n;++i){a[i]=b[i]=fb[i]=period;blend[i]=1;}
+        for(int i=0;i<48;++i)fx.process(input,output,n,a,b,blend,fb,true,1,100,0,50,true,true,true);
+        input[0]=20000;input[1]=0;
+        fx.process(input,output,n,a,b,blend,fb,true,1,100,0,50,true,true,true);
+        for(int i=0;i<n;++i)assert(output[2*i]==output[2*i+1]);
+        assert(output[2*period]>3990 && output[2*period]<=4000);
+        std::cout<<"MONO_LABSOUND first="<<output[2*period]<<" stereo_equal=1"<<std::endl;
+    }
     const int periods[]={1500,3000,6000,12000,18000,24000,48000,96000,192000,384000};
     for(int mode=0;mode<3;++mode){
         Channel channel(48000);
