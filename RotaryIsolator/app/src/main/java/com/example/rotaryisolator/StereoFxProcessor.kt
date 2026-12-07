@@ -1278,7 +1278,7 @@ internal class ReturnStageAudition(val rate:Int,val totalFrames:Int,val key:Stri
     fun summary():String {
         if(phaseTest) {
             check(frames==totalFrames)
-            return "1 somma originale 4 eco; 2 all-pass 1585 (campione 4); 3 all-pass corto; 4 due all-pass in cascata; 5 all-pass con coefficienti alternati. Prima eco invariata, stessi livelli nominali delle tre eco successive. Ascolto a RMS uguale; nessun trattamento nel percorso live."
+            return "1 somma originale 4 eco; 2 all-pass 1585/1587 (coefficiente 0.55); 3 stesso all-pass coefficiente 0.25; 4 stesso all-pass coefficiente 0.80; 5 all-pass 0.55 soltanto sulla seconda eco, terza e quarta inalterate. Ritardi interni identici al riferimento. Prima eco invariata, stessi livelli nominali delle eco successive. Ascolto a RMS uguale; nessun trattamento nel percorso live."
         }
         if(overlapTest) {
             check(frames==totalFrames)
@@ -1465,13 +1465,12 @@ internal class EchoPhaseAllpass(delay:Int,private val coefficient:Float=0.55f) {
 // not the magnitude response of their sum. Each lane uses independent states.
 internal class EchoPhaseVariants(private val rate:Int) {
     private fun ap(ms:Double,g:Float)=EchoPhaseAllpass(maxOf(1,(rate*ms/1000).roundToInt()),g)
-    private val short=Array(3){i->ap(doubleArrayOf(0.19,0.37,0.53)[i],0.55f)}
-    private val cascadeA=Array(3){i->ap(doubleArrayOf(0.7,1.3,2.1)[i],0.55f)}
-    private val cascadeB=Array(3){i->ap(doubleArrayOf(1.1,1.9,3.1)[i],-0.40f)}
-    private val alternating=Array(3){i->ap(doubleArrayOf(0.7,1.3,2.1)[i],floatArrayOf(-0.65f,0.65f,-0.65f)[i])}
+    private val low=Array(3){i->ap(doubleArrayOf(0.7,1.3,2.1)[i],0.25f)}
+    private val high=Array(3){i->ap(doubleArrayOf(0.7,1.3,2.1)[i],0.80f)}
+    private val secondOnly=ap(0.7,0.55f)
     fun tick(a:Float,b:Float,c:Float,d:Float,out:FloatArray,j:Int) {
-        out[j]=a+short[0].tick(b)+short[1].tick(c)+short[2].tick(d)
-        out[j+1]=a+cascadeB[0].tick(cascadeA[0].tick(b))+cascadeB[1].tick(cascadeA[1].tick(c))+cascadeB[2].tick(cascadeA[2].tick(d))
-        out[j+2]=a+alternating[0].tick(b)+alternating[1].tick(c)+alternating[2].tick(d)
+        out[j]=a+low[0].tick(b)+low[1].tick(c)+low[2].tick(d)
+        out[j+1]=a+high[0].tick(b)+high[1].tick(c)+high[2].tick(d)
+        out[j+2]=a+secondOnly.tick(b)+c+d
     }
 }

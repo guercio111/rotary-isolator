@@ -320,6 +320,16 @@ fun main() {
     val apEnergy=DoubleArray(3);val apSamples=FloatArray(3)
     repeat(4096){i->apVariants.tick(0f,if(i==0)1f else 0f,0f,0f,apSamples,0);for(k in 0..2)apEnergy[k]+=apSamples[k].toDouble()*apSamples[k]}
     check(apEnergy.all{abs(it-1.0)<1e-5})
+    // Verify all three later-echo lanes preserve isolated energy; lane 5 leaves echoes 3 and 4 untouched.
+    for(echo in 1..3) {
+        val v=EchoPhaseVariants(48000);val sums=DoubleArray(3);val o=FloatArray(3)
+        repeat(8192){i->
+            v.tick(0f,if(i==0 && echo==1)1f else 0f,if(i==0 && echo==2)1f else 0f,if(i==0 && echo==3)1f else 0f,o,0)
+            for(k in 0..2)sums[k]+=o[k].toDouble()*o[k]
+            if(echo>1)check(o[2]==if(i==0)1f else 0f)
+        }
+        check(sums.all{abs(it-1.0)<1e-5})
+    }
     val apWarmed=ReturnStageAudition(1,1,upstream=true,repeatTest=true,overlapTest=true,phaseTest=true)
     repeat(40){check(!apWarmed.offer(FloatArray(5){1f},FloatArray(5){1f},1))}
     check(apWarmed.offer(FloatArray(5){2f},FloatArray(5){2f},1))
