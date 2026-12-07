@@ -191,6 +191,10 @@ fun main() {
     runPhase(40f);check(abs(phase.rawTapMs()-baseHistorical-40f)<0.1f)
     phase.setLimiterTestMode(15)
     runPhase(40f);check(abs(phase.rawTapMs()-baseHistorical-40f)<0.1f)
+    phase.setLimiterTestMode(16)
+    runPhase(40f);check(abs(phase.rawTapMs()-baseHistorical-40f)<0.1f)
+    check(distinctDubFeedback(0)==0f && distinctDubFeedback(90)==0.62f)
+    check((1..90).all{distinctDubFeedback(it)>distinctDubFeedback(it-1)})
     for(mode in 0..2) {
         check(neutralFeedback(mode,0)==0f)
         check(neutralFeedback(mode,90)==floatArrayOf(0.20f,0.67f,0.76f)[mode])
@@ -246,7 +250,7 @@ fun main() {
         fun tick(mode:Int)=engine.process(input,output,1024,0,50,20,20000,false,false,300,100,120f,true,300,8,500f,false,mode,0,50,true,true,true)
         repeat(40){tick(1)}
         val before=output.copyOf();tick(2)
-        if(profile==3)check(output.contentEquals(before))
+        if(profile>=3)check(output.contentEquals(before))
         val changed=output.copyOf()
         engine.requestDelayReset();tick(2)
         return Pair(changed,output.copyOf())
@@ -255,6 +259,27 @@ fun main() {
     check(slow.first.last()==0.toShort())
     check(fast.first.all{it!=0.toShort()})
     check(fast.second.last()==0.toShort())
+    val distinctSwitch=switchNeutral(4)
+    check(distinctSwitch.first.contentEquals(fast.first))
+    check(distinctSwitch.second.contentEquals(fast.second))
+    // Real feedback impulse: same first tap, distinct DUB regeneration only.
+    fun regenImpulse(mode:Int,profile:Int):ShortArray {
+        val engine=Historical1404Audio(48000)
+        val tr=RawTapTrace(1024)
+        tr.old.fill(48f);tr.next.fill(48f);tr.blend.fill(1f);tr.feedbackOld.fill(48f);tr.feedbackNext.fill(48f)
+        engine.sharedTrace=tr;engine.headroomTest=true;engine.makeupTest=true;engine.neutralVoicing=profile
+        val input=ShortArray(1024);val output=ShortArray(1024)
+        fun tick()=engine.process(input,output,1024,0,50,20,20000,false,false,300,100,120f,true,300,8,500f,false,mode,80,50,true,true,true)
+        repeat(30){tick()};input[0]=4000;tick();return output
+    }
+    for(mode in 0..1)check(regenImpulse(mode,3).contentEquals(regenImpulse(mode,4)))
+    val oldDub=regenImpulse(2,3);val newDub=regenImpulse(2,4)
+    val longEcho=regenImpulse(1,4);val shortEcho=regenImpulse(0,4)
+    check(newDub[48]==oldDub[48] && newDub[48]>0)
+    check(newDub[96]<oldDub[96])
+    check(shortEcho[96]<newDub[96] && newDub[96]<longEcho[96])
+    check(abs(newDub[96].toFloat()/newDub[48]-distinctDubFeedback(80))<0.005f)
+    check(newDub.indexOfFirst{it!=0.toShort()}==48)
     // Constant input: quiet signal stays linear with a 1/4 amplitude pad;
     // a loud signal drives L's limiter while M retains headroom.
     fun checkHistoricalPad(level:Int):Triple<Int,Float,Int> {
