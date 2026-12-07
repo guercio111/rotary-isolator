@@ -1463,7 +1463,7 @@ internal class EchoPhaseAllpass(delay:Int,private val coefficient:Float=0.55f) {
 
 // All-pass alternatives preserve the magnitude response of each later echo,
 // not the magnitude response of their sum. Each lane uses independent states.
-internal class EchoPhaseVariants(rate:Int) {
+internal class EchoPhaseVariants(private val rate:Int) {
     private fun ap(ms:Double,g:Float)=EchoPhaseAllpass(maxOf(1,(rate*ms/1000).roundToInt()),g)
     private val short=Array(3){i->ap(doubleArrayOf(0.19,0.37,0.53)[i],0.55f)}
     private val cascadeA=Array(3){i->ap(doubleArrayOf(0.7,1.3,2.1)[i],0.55f)}
