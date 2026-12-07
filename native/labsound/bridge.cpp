@@ -39,22 +39,23 @@ public:
         if(!started&&!enabled)return 0;
         if(!started){started=true;modeDub=mode==2?1.f:0.f;}
         if(!enabled&&!tail)reset();
-        const float target=(mode==0?.20f:(mode==1?.55f:.48f))*fb;
-        regen+=(target-regen)*alpha;modeDub+=((mode==2?1.f:0.f)-modeDub)*alpha;wet+=(mix-wet)*alpha;
+        // 1603: more responsive controls without changing the mono routing.
+        const float target=(mode==0?.30f:(mode==1?.60f:.58f))*std::pow(clamp(fb,0,1),.65f);
+        regen+=(target-regen)*alpha;modeDub+=((mode==2?1.f:0.f)-modeDub)*alpha;wet+=(std::pow(clamp(mix,0,1),.65f)-wet)*alpha;
         l+=((lo?1.f:0.f)-l)*bandAlpha;m+=((mi?1.f:0.f)-m)*bandAlpha;h+=((hi?1.f:0.f)-h)*bandAlpha;
         const float bass=tick(lowBand,x),treble=tick(highBand,x),middle=x-bass-treble;
         const float send=bass*l+middle*m+treble*h;
         const float filtered=tick(dubFilter,previous);
         const float feedback=previous+(filtered-previous)*modeDub;
-        const float injection=(enabled&&!tail)?(.40f*send+regen*feedback):0.f;
+        const float injection=(enabled&&!tail)?(.48f*send+regen*feedback):0.f;
         const float a=tap(oldTap,injection,oldAge);
         const float b=tap(newTap,injection,newAge);
         previous=tap(feedbackTap,injection,std::max(1.f,feedbackAge-1.f));
         const float delayed=a+(b-a)*clamp(blend,0,1);
         toneDb+=(tone-toneDb)*alpha;
         if((coeffFrames++ & 31)==0){
-            toneLow.setLowShelfParams(1000.0/(rate*.5),-15.f*std::max(0.f,toneDb));
-            toneHigh.setHighShelfParams(3500.0/(rate*.5),15.f*std::min(0.f,toneDb));
+            toneLow.setLowShelfParams(1500.0/(rate*.5),-24.f*std::max(0.f,toneDb));
+            toneHigh.setHighShelfParams(2500.0/(rate*.5),24.f*std::min(0.f,toneDb));
         }
         const float colored=tick(toneHigh,tick(toneLow,delayed));
         const float fade=tail?float(tail)/fadeLength:1.f;
@@ -98,8 +99,52 @@ int main(){
         input[0]=20000;input[1]=0;
         fx.process(input,output,n,a,b,blend,fb,true,1,100,0,50,true,true,true);
         for(int i=0;i<n;++i)assert(output[2*i]==output[2*i+1]);
-        assert(output[2*period]>3990 && output[2*period]<=4000);
+        assert(output[2*period]>4790 && output[2*period]<=4800);
         std::cout<<"MONO_LABSOUND first="<<output[2*period]<<" stereo_equal=1"<<std::endl;
+    }
+    // Real LabSound control sweeps with MID+HIGH (user's normal selection).
+    // Windowed input bursts isolate repeat amplitude from phase overlap.
+    auto energy=[](int mode,float hz,float mix,float fb,float tone,int repeat,bool onlyHigh=false){
+        Channel c(48000);
+        constexpr int period=24000, burst=4096;
+        auto run=[&](float x){return c.process(x,period,period,1,period,true,mode,mix,fb,tone,false,!onlyHigh,true);};
+        for(int i=0;i<48000;++i)run(0);
+        double e=0;
+        for(int i=0;i<(repeat+1)*period;++i){
+            const float x=i<burst?float(.20*std::sin(6.283185307179586*hz*i/48000)*std::pow(std::sin(3.141592653589793*i/burst),2)):0;
+            const float y=run(x);
+            if(i>=repeat*period && i<repeat*period+burst+1024)e+=y*y;
+        }
+        return std::sqrt(e/(burst+1024));
+    };
+    for(int mode=0;mode<3;++mode)for(bool highOnly:{false,true}){
+        const double full=energy(mode,1000,1,0,0,1,highOnly);
+        const double mid=energy(mode,1000,.5f,0,0,1,highOnly);
+        const double zero=energy(mode,1000,0,0,0,1,highOnly);
+        assert(full>0 && zero==0 && std::abs(mid/full-std::pow(.5,.65))<.003);
+        const double second0=energy(mode,1000,1,0,0,2,highOnly);
+        const double second50=energy(mode,1000,1,.5f,0,2,highOnly);
+        const double second100=energy(mode,1000,1,1,0,2,highOnly);
+        assert(second0<1e-8 && second50>0 && second100>second50);
+        assert(std::abs(second50/second100-std::pow(.5,.65))<.005);
+        const double toneLeft=20*std::log10(energy(mode,8000,1,0,-1,1,highOnly)/energy(mode,8000,1,0,0,1,highOnly));
+        const double toneRight=20*std::log10(energy(mode,500,1,0,1,1,highOnly)/energy(mode,500,1,0,0,1,highOnly));
+        assert(toneLeft< -18 && toneRight< -13);
+        std::cout<<"CONTROLS_1603 mode="<<mode<<" high_only="<<highOnly<<" send_50_ratio="<<mid/full<<" fb_50_second="<<second50/full<<" fb_100_second="<<second100/full<<" tone_left_db="<<toneLeft<<" tone_right_db="<<toneRight<<std::endl;
+    }
+    // A coherent hot input can still overload the external Android mix.
+    // Quantify native wet peak at -6 dBFS and at near-full input, never
+    // imply that the software test measures the Samsung output mixer.
+    for(int mode=0;mode<3;++mode)for(float amplitude:{.5f,.95f}){
+        Channel c(48000);
+        float peak=0;int over=0;
+        for(int i=0;i<480000;++i){
+            float x=amplitude*std::sin(6.283185307179586*1000*i/48000);
+            float y=c.process(x,24000,24000,1,24000,true,mode,1,1,0,false,true,true);
+            if(i>=432000){peak=std::max(peak,std::abs(y));if(std::abs(y)>.9f)++over;}
+        }
+        std::cout<<"HEADROOM_1603 mode="<<mode<<" input_peak="<<amplitude<<" wet_peak="<<peak<<" would_clip="<<over<<std::endl;
+        if(amplitude==.5f)assert(peak<.90f && over==0);
     }
     const int periods[]={1500,3000,6000,12000,18000,24000,48000,96000,192000,384000};
     for(int mode=0;mode<3;++mode){
@@ -120,9 +165,9 @@ int main(){
             }
             std::cout<<"LABSOUND mode="<<mode<<" period="<<period<<" first="<<first<<" amplitude="<<firstAmp<<" second="<<second<<" third="<<third<<" tail="<<maxTail<<std::endl;
             assert(first==period);
-            assert(std::abs(firstAmp-.2f)<.002f);
+            assert(std::abs(firstAmp-.24f)<.002f);
             assert(maxTail>.001f);
-            if(mode<2)assert(std::abs(second/firstAmp-(mode==0?.20f:.55f))<.003f);
+            if(mode<2)assert(std::abs(second/firstAmp-(mode==0?.30f:.60f))<.003f);
         }
     }
 }
