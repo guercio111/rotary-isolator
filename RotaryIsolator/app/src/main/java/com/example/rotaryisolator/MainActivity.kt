@@ -3432,7 +3432,9 @@ class MainActivity : Activity() {
                 fx.setPostEqBandByChannelIndex(ch,1,DynamicsProcessing.EqBand(true,4000f,mid))
                 fx.setPostEqBandByChannelIndex(ch,2,DynamicsProcessing.EqBand(true,20000f,high+masterHigh))
             }
-            fx.setInputGainAllChannelsTo(gain.coerceIn(-12f,12f))
+            // Isolated output-mix experiment; session-0 placement on Android is unverified.
+            val mixHeadroomDb=if(limiterTestMode==19 && delayOn && delayMix>0) 6.5f else 0f
+            fx.setInputGainAllChannelsTo(gain.coerceIn(-12f,12f)-mixHeadroomDb)
             // Smooth single-knob compressor curve: at 0% the band is neutral;
             // as COMP rises, compression ratio and make-up gain both increase
             // continuously, reaching the tuned 3:1 / +12 dB setting at 100%.
@@ -3453,7 +3455,7 @@ class MainActivity : Activity() {
                 val lim=DynamicsProcessing.Limiter(true,true,0,5f,80f,20f,-1f,0f)
                 fx.setLimiterAllChannelsTo(lim)
             }
-            fx.enabled=appEnabled && (eqOn||isoOn||filters[0]>.01f||resonance>.001f||abs(gain)>.01f||limiterOn||(loudnessOn && loudness>0.001f)||compActive)
+            fx.enabled=appEnabled && (mixHeadroomDb>0f||eqOn||isoOn||filters[0]>.01f||resonance>.001f||abs(gain)>.01f||limiterOn||(loudnessOn && loudness>0.001f)||compActive)
 
             val message=if(!appEnabled)"APP OFF • BYPASS" else if(fx.enabled)"Processing ON • EQ / ISO / COMP" else "BYPASS"
             runOnUiThread { if(::status.isInitialized) status.text=message }
@@ -3466,7 +3468,7 @@ class MainActivity : Activity() {
     }
 
     @Volatile private var audioCheckEnabled = false
-    @Volatile private var limiterTestMode = 17
+    @Volatile private var limiterTestMode = 18
     @Volatile private var audioRouteTest = 0
     @Volatile private var activeAudioRouteLabel = "I STEREO"
     private val audioRouteNames = arrayOf("I: STEREO", "J: DOPPIO MONO (uscita stereo)", "K: MONO NATIVO Android")
@@ -3645,13 +3647,14 @@ class MainActivity : Activity() {
             setOnCheckedChangeListener { _, checked -> audioCheckEnabled = checked }
         }
         panel.addView(checkSwitch,LinearLayout.LayoutParams(-1,dp(48)))
-        val limiterTestNames = arrayOf("NORMALE (1558)", "A: LIMITER FX ON / -8 dB", "B: LIMITER FX BYPASS / -8 dB", "C: RAW PCM / SINGOLO TAP", "D: RAW PCM + LOW/MID/HIGH", "E: RAW + BANDS + SYNC/FADER", "F: RAW + BANDS + SINGLE TAP", "G: RAW + BANDS + INTEGER TAP", "H: RAW + MID/HIGH DIRECT", "L: AUDIO STORICO 1404 / SYNC ATTUALE", "M: L / -12 dB PRIMA DEL LIMITER", "N: M / +6 dB DOPO IL LIMITER", "O: M / +9 dB DOPO IL LIMITER", "P: N / DELAY NEUTRO - TONE OFF", "Q: P / FEEDBACK MODERATO", "R: P / CAMBIO EFFETTO RAPIDO", "S: R / LIMITER DOPO MAKEUP", "NUOVO: DELAY / ECHO")
+        val limiterTestNames = arrayOf("NORMALE (1558)", "A: LIMITER FX ON / -8 dB", "B: LIMITER FX BYPASS / -8 dB", "C: RAW PCM / SINGOLO TAP", "D: RAW PCM + LOW/MID/HIGH", "E: RAW + BANDS + SYNC/FADER", "F: RAW + BANDS + SINGLE TAP", "G: RAW + BANDS + INTEGER TAP", "H: RAW + MID/HIGH DIRECT", "L: AUDIO STORICO 1404 / SYNC ATTUALE", "M: L / -12 dB PRIMA DEL LIMITER", "N: M / +6 dB DOPO IL LIMITER", "O: M / +9 dB DOPO IL LIMITER", "P: N / DELAY NEUTRO - TONE OFF", "Q: P / FEEDBACK MODERATO", "R: P / CAMBIO EFFETTO RAPIDO", "S: R / LIMITER DOPO MAKEUP", "1597: DELAY / ECHO", "NUOVO: FEEDBACK / TONE", "NUOVO: MARGINE MIX -6,5 dB")
         panel.addView(Button(this).apply {
             text = "TEST FX: " + limiterTestNames[limiterTestMode]
             setOnClickListener {
                 AlertDialog.Builder(this@MainActivity).setTitle("TEST FX — solo Delay")
                     .setSingleChoiceItems(limiterTestNames,limiterTestMode) { dialog, choice ->
                         limiterTestMode = choice
+                        scheduleUpdate()
                         text = "TEST FX: " + limiterTestNames[choice]
                         dialog.dismiss()
                     }.setNegativeButton("ANNULLA",null).show()

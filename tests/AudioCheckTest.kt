@@ -212,6 +212,43 @@ fun main() {
     check(abs(fir[256].toFloat()/fir[128]-0.60f)<0.002f)
     check(abs(iir[256].toFloat()/iir[128]-0.72f)<0.002f)
     check(fir.indexOfFirst{it!=0.toShort()}==128 && iir.indexOfFirst{it!=0.toShort()}==128)
+    // Revised circuit keeps the first repeat constant at any FEEDBACK.
+    fun revisedImpulse(echo:Boolean,fb:Int):ShortArray {
+        val engine=CleanBeatDelay(48000)
+        val tr=RawTapTrace(1024)
+        tr.old.fill(128f);tr.next.fill(128f);tr.blend.fill(1f);tr.feedbackOld.fill(128f);tr.feedbackNext.fill(128f)
+        val input=ShortArray(1024);val output=ShortArray(1024)
+        fun tick(){output.fill(0);engine.process(input,output,1024,tr,true,100,fb,50,echo,true,true,true,true)}
+        repeat(30){tick()};input[0]=10000;tick();return output
+    }
+    for(echo in listOf(false,true)) {
+        val v0=revisedImpulse(echo,0); val v45=revisedImpulse(echo,45); val v90=revisedImpulse(echo,90)
+        check(v0[128]==v45[128] && v0[128]==v90[128])
+        check(v0[256]==0.toShort() && v45[256]>0 && v90[256]>v45[256])
+        check(v90[128]>4990)
+        if(echo){check(v90[384]>0 && abs(v90[384].toFloat()/v90[256]-0.60f)<0.002f)}else check(v90[384]==0.toShort())
+        println("REVISED_IMPULSE echo=$echo first=${v90[128]} second=${v90[256]} third=${v90[384]}")
+    }
+    check(revisedImpulse(true,90)[128]>iir[128]*2)
+    phase.setLimiterTestMode(18);runPhase(40f);check(abs(phase.rawTapMs()-baseHistorical-40f)<0.1f)
+    phase.setLimiterTestMode(19);runPhase(40f);check(abs(phase.rawTapMs()-baseHistorical-40f)<0.1f)
+    // TONE: evaluate measured wet RMS in low/high registers at both ends.
+    fun revisedTone(hz:Double,tone:Int):Double {
+        val engine=CleanBeatDelay(48000)
+        val tr=RawTapTrace(1024)
+        tr.old.fill(128f);tr.next.fill(128f);tr.blend.fill(1f);tr.feedbackOld.fill(128f);tr.feedbackNext.fill(128f)
+        val input=ShortArray(1024);val output=ShortArray(1024)
+        var e=0.0
+        repeat(40){b->
+            for(i in 0 until 1024)input[i]=(12000*sin(2*PI*hz*(b*1024+i)/48000)).toInt().toShort()
+            output.fill(0);engine.process(input,output,1024,tr,true,100,0,tone,false,true,true,true,true)
+            if(b>=35)e+=output.sumOf{it.toDouble()*it}
+        };return e
+    }
+    val lowCut=10*log10(revisedTone(100.0,100)/revisedTone(100.0,50))
+    val highCut=10*log10(revisedTone(10000.0,0)/revisedTone(10000.0,50))
+    println("REVISED_TONE low_cut=$lowCut high_cut=$highCut")
+    check(lowCut< -12 && highCut< -9)
     // End-to-end audit of the production stereo processor, not an injected
     // short synthetic trace: every actual beat division at native 48 kHz.
     // These measurements use the already shipped 1597 source unchanged.
@@ -219,7 +256,8 @@ fun main() {
     actual.setLimiterTestMode(17)
     val auditIn=ShortArray(2048);val auditOut=ShortArray(2048)
     val fractions=floatArrayOf(1f/16f,1f/8f,1f/4f,1f/2f,3f/4f,1f,2f,4f,8f,16f)
-    for(div in 0..9)for(effect in 1..2) {
+    for(profile in 17..18)for(div in 0..9)for(effect in 1..2) {
+        actual.setLimiterTestMode(profile)
         fun auditBlock()=actual.process(auditIn,auditOut,1024,0,50,20,20000,false,false,300,100,120f,true,300,div,500f,false,effect,90,50,true,true,true)
         actual.requestDelayReset()
         auditIn.fill(0)
@@ -245,17 +283,19 @@ fun main() {
             }
             offset+=1024
         }
-        println("PRODUCTION_1597 division=${fractions[div]} mode=$effect tap_ms=$tapMs first_frame=$first expected=$period echoes=${echoes.joinToString()} other_nonzero=$unexpected")
+        println("PRODUCTION profile=$profile division=${fractions[div]} mode=$effect tap_ms=$tapMs first_frame=$first expected=$period echoes=${echoes.joinToString()} other_nonzero=$unexpected")
         check(abs(tapMs-period/48f)<0.1f)
         check(first==period)
         check(echoes[0]>0 && echoes[1]>0)
         if(effect==1)check(echoes[2]==0) else check(echoes[2]>0)
-        check(abs(echoes[1].toFloat()/echoes[0]-(if(effect==1)0.60f else 0.72f))<0.003f)
+        check(abs(echoes[1].toFloat()/echoes[0]-(if(effect==1)0.60f else if(profile==18)0.30f else 0.72f))<0.003f)
+        if(profile==18)check(echoes[0] in 9990..10000)
         check(unexpected==0)
     }
     // The global mixer receives independent DRY and WET streams.
     // Quantify pre-system-mixer coherent headroom (not the hardware output).
     for(mode in 1..2)for(div in 5..9) {
+        actual.setLimiterTestMode(18)
         actual.requestDelayReset()
         val period=(24000*fractions[div]).toInt()
         var pos=0
@@ -276,8 +316,12 @@ fun main() {
             }
             pos+=1024
         }
-        println("COHERENT_1597 division=${fractions[div]} mode=$mode wet_dry_db=${10*log10(wetEnergy/dryEnergy)} sum_dry_db=${10*log10(sumEnergy/dryEnergy)} sum_peak=$sumPeak overs=$overs")
+        println("COHERENT_REVISED division=${fractions[div]} mode=$mode wet_dry_db=${10*log10(wetEnergy/dryEnergy)} sum_dry_db=${10*log10(sumEnergy/dryEnergy)} sum_peak=$sumPeak overs=$overs")
         check(sumPeak>1.0)
+        // Static margin is a mathematical prediction only, not hardware measurement.
+        val predicted=sumPeak*10.0.pow(-6.5/20)
+        println("PREDICTED_GLOBAL_HEADROOM peak=$predicted")
+        check(predicted<0.95)
     }
     for(mode in 0..2) {
         check(neutralFeedback(mode,0)==0f)
