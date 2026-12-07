@@ -88,7 +88,7 @@ public:
         if(!started){started=true;modeDub=mode==2?1.f:0.f;}
         if(!enabled&&!tail)reset();
         // 1603: more responsive controls without changing the mono routing.
-        const float target=(mode==0?.42f:(mode==1?.78f:.82f))*std::pow(clamp(fb,0,1),.65f);
+        const float target=(mode==0?.45f:(mode==1?.71f:.72f))*std::pow(clamp(fb,0,1),.65f);
         regen+=((active?target:0.f)-regen)*alpha;modeDub+=((mode==2?1.f:0.f)-modeDub)*alpha;wet+=((active&&!tail?std::pow(clamp(mix,0,1),.65f):0.f)-wet)*alpha;
         l+=((lo?1.f:0.f)-l)*bandAlpha;m+=((mi?1.f:0.f)-m)*bandAlpha;h+=((hi?1.f:0.f)-h)*bandAlpha;
         const float bass=tick(lowBand,x),treble=tick(highBand,x),middle=x-bass-treble;
@@ -102,8 +102,8 @@ public:
         const float filtered=tick(dubFilter,previous);
         const float feedback=previous+(filtered-previous)*modeDub;
         feedbackHandoff.update(std::max(1.f,feedbackAge-1.f),mode);
-        // Keep a strong repeat ratio while reserving linear headroom at high feedback.
-        const float drive=std::min(.48f,.86f*(1.f-regen));
+        // Constant first-echo level: increasing FEEDBACK must never weaken SEND.
+        const float drive=.48f;
         const float direct=(enabled&&!tail)?drive*send:0.f;
         const float injection=direct+((active&&!tail)?regen*feedbackHandoff.gain()*feedback:0.f);
         const float mixedA=tap(oldTap,injection,oldAge);
@@ -305,10 +305,9 @@ int main(){
             }
             std::cout<<"LABSOUND mode="<<mode<<" period="<<period<<" first="<<first<<" amplitude="<<firstAmp<<" second="<<second<<" third="<<third<<" tail="<<maxTail<<std::endl;
             assert(first==period);
-            const float maxRegen=mode==0?.42f:(mode==1?.78f:.82f);
-            assert(std::abs(firstAmp-.5f*std::min(.48f,.86f*(1.f-maxRegen)))<.002f);
+            assert(std::abs(firstAmp-.24f)<.002f);
             assert(maxTail>.001f);
-            if(mode<2)assert(std::abs(second/firstAmp-(mode==0?.42f:.78f))<.003f);
+            if(mode<2)assert(std::abs(second/firstAmp-(mode==0?.45f:.71f))<.003f);
         }
     }
 }
