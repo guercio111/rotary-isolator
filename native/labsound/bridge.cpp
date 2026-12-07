@@ -26,7 +26,7 @@ public:
         alpha=1-std::exp(-1.f/(sr*.015f));bandAlpha=1-std::exp(-1.f/(sr*.006f));fadeLength=std::max(1,int(sr*.008f));
         lowBand.setLowpassParams(250.0/(sr*.5),0);
         highBand.setHighpassParams(2500.0/(sr*.5),0);
-        dubFilter.setLowpassParams(4200.0/(sr*.5),0);
+        dubFilter.setLowpassParams(3200.0/(sr*.5),0);
         toneLow.setLowShelfParams(1000.0/(sr*.5),0);toneHigh.setHighShelfParams(3500.0/(sr*.5),0);
     }
     void clear(){
@@ -39,7 +39,10 @@ public:
         if(!started&&!enabled)return 0;
         if(!started){started=true;modeDub=mode==2?1.f:0.f;}
         if(!enabled&&!tail)reset();
-        const float target=(mode==0?.20f:(mode==1?.55f:.48f))*fb;
+        // 1601: distinguish decay profiles while retaining the clean 1600 path.
+        // SHORT has a restrained second repeat, LONG has a transparent sustained
+        // tail, DUB retains its existing filtered loop with more persistence.
+        const float target=(mode==0?.12f:(mode==1?.55f:.56f))*fb;
         regen+=(target-regen)*alpha;modeDub+=((mode==2?1.f:0.f)-modeDub)*alpha;wet+=(mix-wet)*alpha;
         l+=((lo?1.f:0.f)-l)*bandAlpha;m+=((mi?1.f:0.f)-m)*bandAlpha;h+=((hi?1.f:0.f)-h)*bandAlpha;
         const float bass=tick(lowBand,x),treble=tick(highBand,x),middle=x-bass-treble;
@@ -84,6 +87,33 @@ public:
 #include <iostream>
 int main(){
     using frequalizer::Channel;
+    // At feedback zero the three modes must still have the same direct repeat.
+    // Quantify the second repeat spectrum using a windowed sine burst.
+    auto repeatRms=[](int mode,float hz,float fb,int repeat){
+        Channel c(48000);
+        constexpr int period=24000, burst=4096;
+        auto run=[&](float x){return c.process(x,period,period,1,period,true,mode,1,fb,0,true,true,true);};
+        for(int i=0;i<48000;++i)run(0);
+        double e=0;
+        for(int i=0;i<(repeat+1)*period;++i){
+            const float x=i<burst?float(.20*std::sin(6.283185307179586*hz*i/48000)*std::pow(std::sin(3.141592653589793*i/burst),2)):0;
+            const float y=run(x);
+            if(i>=repeat*period&&i<repeat*period+burst+256)e+=y*y;
+        }
+        return std::sqrt(e/(burst+256));
+    };
+    for(int mode=0;mode<3;++mode){
+        const double a=repeatRms(mode,1000,0,1);
+        const double b=repeatRms(mode,1000,1,1);
+        assert(a>0 && std::abs(b/a-1)<.001);
+        assert(repeatRms(mode,1000,0,2)<1e-8);
+        const double lo=repeatRms(mode,500,1,2)/repeatRms(mode,500,1,1);
+        const double hi=repeatRms(mode,8000,1,2)/repeatRms(mode,8000,1,1);
+        std::cout<<"VOICING mode="<<mode<<" repeat_low="<<lo<<" repeat_high="<<hi<<std::endl;
+        if(mode==0)assert(std::abs(lo-.12)<.003 && std::abs(hi-.12)<.003);
+        if(mode==1)assert(std::abs(lo-.55)<.003 && std::abs(hi-.55)<.003);
+        if(mode==2)assert(lo>.45 && hi<lo*.35);
+    }
     const int periods[]={1500,3000,6000,12000,18000,24000,48000,96000,192000,384000};
     for(int mode=0;mode<3;++mode){
         Channel channel(48000);
@@ -105,7 +135,7 @@ int main(){
             assert(first==period);
             assert(std::abs(firstAmp-.2f)<.002f);
             assert(maxTail>.001f);
-            if(mode<2)assert(std::abs(second/firstAmp-(mode==0?.20f:.55f))<.003f);
+            if(mode<2)assert(std::abs(second/firstAmp-(mode==0?.12f:.55f))<.003f);
         }
     }
 }
