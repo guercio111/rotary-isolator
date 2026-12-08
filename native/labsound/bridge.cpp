@@ -72,8 +72,8 @@ public:
         if(!started&&!enabled)return 0;
         if(!started){started=true;modeDub=mode==2?1.f:0.f;}
         if(!enabled&&!tail)reset();
-        // 1603: more responsive controls without changing the mono routing.
-        const float target=(mode==0?.42f:(mode==1?.68f:.66f))*std::pow(clamp(fb,0,1),.65f);
+        // 1618 feedback experiment: increase regeneration only; preserve curve, timing and routing.
+        const float target=(mode==0?.52f:(mode==1?.72f:.70f))*std::pow(clamp(fb,0,1),.65f);
         regen+=((active?target:0.f)-regen)*alpha;modeDub+=((mode==2?1.f:0.f)-modeDub)*alpha;wet+=((active&&!tail?std::pow(clamp(mix,0,1),.65f):0.f)-wet)*alpha;
         l+=((lo?1.f:0.f)-l)*bandAlpha;m+=((mi?1.f:0.f)-m)*bandAlpha;h+=((hi?1.f:0.f)-h)*bandAlpha;
         const float bass=tick(lowBand,x),treble=tick(highBand,x),middle=x-bass-treble;
@@ -277,6 +277,20 @@ int main(){
         std::cout<<"HEADROOM_1603 mode="<<mode<<" input_peak="<<amplitude<<" wet_peak="<<peak<<" would_clip="<<over<<std::endl;
         if(amplitude==.5f)assert(peak<.90f && over==0);
     }
+    // Coherent high-frequency stress at -6 dBFS, both preferred band masks.
+    for(int sr:{44100,48000})for(int mode=0;mode<3;++mode)for(bool highOnly:{false,true}){
+        Channel c(sr);
+        const int period=sr/2;
+        float peak=0;
+        for(int i=0;i<sr*10;++i){
+            const float x=.5f*std::sin(6.283185307179586*4000*i/sr);
+            const float y=c.process(x,period,period,1,period,true,mode,1,1,0,false,!highOnly,true);
+            assert(std::isfinite(y));
+            peak=std::max(peak,std::abs(y));
+        }
+        std::cout<<"FEEDBACK_HEADROOM rate="<<sr<<" mode="<<mode<<" high_only="<<highOnly<<" peak="<<peak<<std::endl;
+        assert(peak<.90f);
+    }
     const int periods[]={1500,3000,6000,12000,18000,24000,48000,96000,192000,384000};
     for(int mode=0;mode<3;++mode){
         Channel channel(48000);
@@ -298,7 +312,11 @@ int main(){
             assert(first==period);
             assert(std::abs(firstAmp-.24f)<.002f);
             assert(maxTail>.001f);
-            if(mode<2)assert(std::abs(second/firstAmp-(mode==0?.42f:.68f))<.003f);
+            if(mode<2){
+                const float expected=mode==0?.52f:.72f;
+                assert(std::abs(second/firstAmp-expected)<.003f);
+                assert(std::abs(third/firstAmp-expected*expected)<.004f);
+            }
         }
     }
 }
