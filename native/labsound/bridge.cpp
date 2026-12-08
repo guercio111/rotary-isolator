@@ -102,7 +102,7 @@ namespace frequalizer {
 // Unity below knee, slope 1 at knee. Shape only the audible delay return,
 // never its feedback tap or the separately rendered reverb.
 inline float softWet(float x){
-    constexpr float knee=.72f, span=.18f;
+    constexpr float knee=.84f, span=.06f;
     const float a=std::abs(x);
     if(a<=knee)return x;
     return std::copysign(knee+span*daisysp::SoftClip((a-knee)/span),x);
@@ -157,7 +157,7 @@ class Channel {
 public:
     explicit Channel(float sr):rate(sr),ctx(sr),lock(&ctx),oldTap(34.0,sr),newTap(34.0,sr),feedbackTap(34.0,sr),feedbackHandoff(sr){
         alpha=1-std::exp(-1.f/(sr*.015f));bandAlpha=1-std::exp(-1.f/(sr*.006f));fadeLength=std::max(1,int(sr*.008f));
-        peakRelease=std::exp(-1.f/(sr*.15f));
+        peakRelease=std::exp(-1.f/(sr*.04f));
         lowBand.setLowpassParams(250.0/(sr*.5),0);
         upperBand.setHighpassParams(250.0/(sr*.5),0);
         highBand.setHighpassParams(2500.0/(sr*.5),0);
@@ -196,8 +196,14 @@ public:
         // Peak envelopes constrain only recirculation when it would overload.
         // Leave the first repeat, linear low-level tails and delay timing untouched.
         const float direct=.48f*send;
-        sendPeak=std::max(std::abs(direct),sendPeak*peakRelease);
-        feedbackPeak=std::max(std::abs(feedback),feedbackPeak*peakRelease);
+        // No peak-memory carryover from closed LEVEL or inactive regeneration.
+        // The delay history still primes the direct first repeat as in 1623.
+        if(active && fb>0.f && !tail){
+            sendPeak=std::max(std::abs(direct),sendPeak*peakRelease);
+            feedbackPeak=std::max(std::abs(feedback),feedbackPeak*peakRelease);
+        } else {
+            sendPeak=feedbackPeak=0.f;
+        }
         const float requestedGain=regen*feedbackHandoff.gain();
         const float available=std::max(0.f,.85f-sendPeak);
         const float safeGain=std::min(requestedGain,available/std::max(1e-6f,feedbackPeak));
@@ -251,12 +257,12 @@ int main(){
             const float y=frequalizer::softWet(x);
             assert(std::isfinite(y) && y>=prior-1e-6f && y<=.900001f);
             assert(frequalizer::softWet(-x)==-y);
-            if(x<=.72f)assert(y==x);
+            if(x<=.84f)assert(y==x);
             prior=y;
         }
         assert(frequalizer::softWet(.9f)<.9f && frequalizer::softWet(.9f)>.85f);
-        assert(std::abs((frequalizer::softWet(.7201f)-.72f)/.0001f-1.f)<.002f);
-        std::cout<<"DAISY_SOFT_WET knee=.72 ceiling=.90 normal_signal_identity=1"<<std::endl;
+        assert(std::abs((frequalizer::softWet(.8401f)-.84f)/.0001f-1.f)<.002f);
+        std::cout<<"DAISY_SOFT_WET knee=.84 ceiling=.90 normal_signal_identity=1"<<std::endl;
     }
 
     // Compare steady MID+HIGH versus full band using actual upstream filters.
@@ -420,6 +426,36 @@ int main(){
         }
         std::cout<<"FEEDBACK_HEADROOM rate="<<sr<<" mode="<<mode<<" high_only="<<highOnly<<" peak="<<peak<<std::endl;
         assert(peak<.90f);
+    }
+    // Repeated hot/quiet use on one live instance: after old echoes have
+    // decayed, the same quiet input must recover its original steady gain.
+    // No RST, no app restart and no beat-clock intervention between passes.
+    for(int sr:{44100,48000})for(int mode=0;mode<3;++mode)for(bool highOnly:{false,true}){
+        Channel c(sr);
+        const int period=sr/32;
+        auto sample=[&](int i,float amp,float mix,float fb){
+            const float x=amp*std::sin(6.283185307179586*3000.0*i/sr);
+            return c.process(x,period,period,1,period,true,mode,mix,fb,0,false,!highOnly,true);
+        };
+        auto quiet=[&](){
+            double e=0;
+            for(int i=0;i<sr*2;++i){
+                const float y=sample(i,.06f,1,1);
+                assert(std::isfinite(y));
+                if(i>=sr)e+=double(y)*y;
+            }
+            return std::sqrt(e/sr);
+        };
+        const double initial=quiet();
+        for(int pass=0;pass<3;++pass){
+            for(int i=0;i<sr*2;++i)assert(std::isfinite(sample(i,.95f,1,1)));
+            const double recovered=quiet();
+            assert(initial>0 && std::abs(recovered/initial-1)<.015);
+            for(int i=0;i<sr/4;++i)assert(std::isfinite(sample(i,.15f,0,1)));
+            const double reopened=quiet();
+            assert(std::abs(reopened/initial-1)<.015);
+            std::cout<<"RECOVERY rate="<<sr<<" mode="<<mode<<" high_only="<<highOnly<<" pass="<<pass<<" ratio="<<recovered/initial<<" reopened="<<reopened/initial<<std::endl;
+        }
     }
     // Quiet tails retain the full requested gain, without dynamic reduction.
     // Count eight consecutive non-overlapping burst windows for all three FX.
