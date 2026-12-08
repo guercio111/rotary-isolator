@@ -493,6 +493,36 @@ int main(){
             std::cout<<"LONG_LIVE beat="<<beat<<" mode="<<mode<<" high_only="<<highOnly<<" window="<<k<<" rms="<<std::sqrt(s.e/s.n)<<" attack_rms="<<std::sqrt(s.attack/s.attacks)<<" peak="<<s.peak<<" gain_ratio="<<s.ratio/s.n<<" limited_fraction="<<double(s.limited)/s.n<<" handoff_fraction="<<double(s.handoff)/s.n<<std::endl;
         }
     }
+    // Isolate old regenerated history at a brief LEVEL closure, compared
+    // with an otherwise identical direct-only history. Both receive exactly
+    // the same controls after closure. Fixed clock, no production changes.
+    for(int beat:{1,2,4,8,16})for(int mode:{0,1,2}){
+        constexpr int sr=48000;
+        const int period=sr*beat/2, closed=sr/4;
+        Channel accumulated(sr),directOnly(sr);
+        auto tick=[&](Channel& c,float x,float mix,float fb){
+            return c.process(x,period,period,1,period,true,mode,mix,fb,0,false,true,true);
+        };
+        for(int i=0;i<period*5;++i){
+            const int pos=i%(sr/2);
+            const float x=.12f*std::sin(6.283185307179586*731*i/sr)+.18f*std::exp(-float(pos)/(sr*.025f))*std::sin(6.283185307179586*3200*i/sr);
+            tick(accumulated,x,1,1);
+            tick(directOnly,x,1,0);
+        }
+        for(int i=0;i<closed;++i){
+            tick(accumulated,0,0,1);
+            tick(directOnly,0,0,1);
+        }
+        double residual=0,reference=0;float peak=0;
+        for(int i=0;i<period;++i){
+            const float a=tick(accumulated,0,1,1),b=tick(directOnly,0,1,1);
+            assert(std::isfinite(a)&&std::isfinite(b));
+            const float d=a-b;
+            residual+=double(d)*d;reference+=double(b)*b;
+            peak=std::max(peak,std::abs(d));
+        }
+        std::cout<<"REOPEN_HISTORY beat="<<beat<<" mode="<<mode<<" residual_rms="<<std::sqrt(residual/period)<<" reference_rms="<<std::sqrt(reference/period)<<" residual_peak="<<peak<<std::endl;
+    }
     // Quiet tails retain the full requested gain, without dynamic reduction.
     // Count eight consecutive non-overlapping burst windows for all three FX.
     for(int mode=0;mode<3;++mode)for(bool highOnly:{false,true}){
