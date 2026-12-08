@@ -170,6 +170,9 @@ public:
         previous=wet=regen=modeDub=toneDb=sendPeak=feedbackPeak=0;l=m=h=1;tail=coeffFrames=0;started=false;
     }
     void reset(){if(started && !tail)tail=fadeLength;}
+#ifdef LABSOUND_HOST_TEST
+    float diagRequested=0.f,diagSafe=0.f,diagHandoff=1.f;
+#endif
     float process(float x,float oldAge,float newAge,float blend,float feedbackAge,bool enabled,int mode,float mix,float fb,float tone,bool lo,bool mi,bool hi){
         // Keep the direct delay line primed at zero LEVEL for immediate
         // reopening, but do not secretly regenerate echoes while closed.
@@ -208,6 +211,9 @@ public:
         const float available=std::max(0.f,.85f-sendPeak);
         const float safeGain=std::min(requestedGain,available/std::max(1e-6f,feedbackPeak));
         const float injection=(enabled&&!tail)?(direct+(active?safeGain*feedback:0.f)):0.f;
+#ifdef LABSOUND_HOST_TEST
+        diagRequested=requestedGain;diagSafe=safeGain;diagHandoff=feedbackHandoff.gain();
+#endif
         const float a=tap(oldTap,injection,oldAge);
         const float b=tap(newTap,injection,newAge);
         previous=tap(feedbackTap,injection,feedbackHandoff.tapAge());
@@ -455,6 +461,36 @@ int main(){
             const double reopened=quiet();
             assert(std::abs(reopened/initial-1)<.015);
             std::cout<<"RECOVERY rate="<<sr<<" mode="<<mode<<" high_only="<<highOnly<<" pass="<<pass<<" ratio="<<recovered/initial<<" reopened="<<reopened/initial<<std::endl;
+        }
+    }
+    // Long-beat diagnostic: fixed 120 BPM, actual upstream kernels, same live
+    // instance throughout. Synthetic repeated transient plus two steady tones.
+    // Report protection activity separately from timing handoff activity.
+    // Diagnostic only: no production changes or assertion of listening quality.
+    for(int beat:{2,4,8})for(int mode:{1,2})for(bool highOnly:{false,true}){
+        constexpr int sr=48000;
+        const int period=sr*beat/2;
+        Channel c(sr);
+        struct Stats {double e=0,ratio=0,attack=0;int n=0,limited=0,handoff=0,attacks=0;float peak=0;};
+        Stats w[3];
+        for(int i=0;i<sr*72;++i){
+            const int pos=i%(sr/2);
+            const float burst=std::exp(-float(pos)/(sr*.025f));
+            const float x=.15f*std::sin(6.283185307179586*731*i/sr)+.12f*std::sin(6.283185307179586*3200*i/sr)+.42f*burst*std::sin(6.283185307179586*5100*i/sr);
+            const float y=c.process(x,period,period,1,period,true,mode,1,1,0,false,!highOnly,true);
+            assert(std::isfinite(y));
+            const int sec=i/sr;
+            const int k=sec>=64?2:sec>=32&&sec<40?1:sec>=8&&sec<16?0:-1;
+            if(k>=0){
+                auto& s=w[k];s.e+=double(y)*y;s.peak=std::max(s.peak,std::abs(y));++s.n;
+                s.ratio+=c.diagRequested>1e-6f?c.diagSafe/c.diagRequested:1.f;
+                if(c.diagSafe+1e-5f<c.diagRequested)++s.limited;
+                if(c.diagHandoff<.999f)++s.handoff;
+                if(pos<sr/100){s.attack+=double(y)*y;++s.attacks;}
+            }
+        }
+        for(int k=0;k<3;++k){const auto& s=w[k];
+            std::cout<<"LONG_LIVE beat="<<beat<<" mode="<<mode<<" high_only="<<highOnly<<" window="<<k<<" rms="<<std::sqrt(s.e/s.n)<<" attack_rms="<<std::sqrt(s.attack/s.attacks)<<" peak="<<s.peak<<" gain_ratio="<<s.ratio/s.n<<" limited_fraction="<<double(s.limited)/s.n<<" handoff_fraction="<<double(s.handoff)/s.n<<std::endl;
         }
     }
     // Quiet tails retain the full requested gain, without dynamic reduction.
