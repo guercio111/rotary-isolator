@@ -110,8 +110,9 @@ public:
             const float mono=(float(in[2*i])+float(in[2*i+1]))/65536.f;
             const float a=left.process(mono,oldAge[i],newAge[i],blend[i],feedbackAge[i],enabled,mode,m,fb,t,lo,mi,hi);
             const float b=a;
-            out[2*i]=int16_t(clamp(out[2*i]/32768.f+a,-.90f,.90f)*32767.f);
-            out[2*i+1]=int16_t(clamp(out[2*i+1]/32768.f+b,-.90f,.90f)*32767.f);
+            // Diagnostic: invert only the delay WET return. Reverb, loop and clock unchanged.
+            out[2*i]=int16_t(clamp(out[2*i]/32768.f-a,-.90f,.90f)*32767.f);
+            out[2*i+1]=int16_t(clamp(out[2*i+1]/32768.f-b,-.90f,.90f)*32767.f);
         }
     }
 };
@@ -164,7 +165,7 @@ int main(){
         input[0]=20000;input[1]=0;
         fx.process(input,output,n,a,b,blend,fb,true,1,100,0,50,true,true,true);
         for(int i=0;i<n;++i)assert(output[2*i]==output[2*i+1]);
-        assert(output[2*period]>4790 && output[2*period]<=4800);
+        assert(output[2*period]<-4790 && output[2*period]>=-4800);
         std::cout<<"MONO_LABSOUND first="<<output[2*period]<<" stereo_equal=1"<<std::endl;
     }
     // LEVEL zero primes direct audio only, so opening is immediate even at
