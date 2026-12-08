@@ -41,7 +41,8 @@ class Channel {
     FeedbackHandoff feedbackHandoff;
     lab::Biquad lowBand,upperBand,highBand,dubFilter,toneLow,toneHigh;
     float previous=0,wet=0,regen=0,modeDub=0,l=1,m=1,h=1,toneDb=0;
-    float alpha,bandAlpha;
+    float alpha,bandAlpha,peakRelease;
+    float sendPeak=0.f,feedbackPeak=0.f;
     int tail=0,fadeLength,coeffFrames=0;
     bool started=false;
     static float tick(lab::Biquad& filter,float x){float y=0;filter.process(&x,&y,1);return y;}
@@ -52,6 +53,7 @@ class Channel {
 public:
     explicit Channel(float sr):rate(sr),ctx(sr),lock(&ctx),oldTap(34.0,sr),newTap(34.0,sr),feedbackTap(34.0,sr),feedbackHandoff(sr){
         alpha=1-std::exp(-1.f/(sr*.015f));bandAlpha=1-std::exp(-1.f/(sr*.006f));fadeLength=std::max(1,int(sr*.008f));
+        peakRelease=std::exp(-1.f/(sr*.15f));
         lowBand.setLowpassParams(250.0/(sr*.5),0);
         upperBand.setHighpassParams(250.0/(sr*.5),0);
         highBand.setHighpassParams(2500.0/(sr*.5),0);
@@ -61,7 +63,7 @@ public:
     void clear(){
         oldTap.reset();newTap.reset();feedbackTap.reset();feedbackHandoff.clear();
         lowBand.reset();upperBand.reset();highBand.reset();dubFilter.reset();toneLow.reset();toneHigh.reset();
-        previous=wet=regen=modeDub=toneDb=0;l=m=h=1;tail=coeffFrames=0;started=false;
+        previous=wet=regen=modeDub=toneDb=sendPeak=feedbackPeak=0;l=m=h=1;tail=coeffFrames=0;started=false;
     }
     void reset(){if(started && !tail)tail=fadeLength;}
     float process(float x,float oldAge,float newAge,float blend,float feedbackAge,bool enabled,int mode,float mix,float fb,float tone,bool lo,bool mi,bool hi){
@@ -72,8 +74,8 @@ public:
         if(!started&&!enabled)return 0;
         if(!started){started=true;modeDub=mode==2?1.f:0.f;}
         if(!enabled&&!tail)reset();
-        // 1618 feedback experiment: increase regeneration only; preserve curve, timing and routing.
-        const float target=(mode==0?.52f:(mode==1?.72f:.70f))*std::pow(clamp(fb,0,1),.65f);
+        // Longer feedback experiment from 1622; preserve curve, timing and routing.
+        const float target=(mode==0?.65f:(mode==1?.84f:.82f))*std::pow(clamp(fb,0,1),.65f);
         regen+=((active?target:0.f)-regen)*alpha;modeDub+=((mode==2?1.f:0.f)-modeDub)*alpha;wet+=((active&&!tail?std::pow(clamp(mix,0,1),.65f):0.f)-wet)*alpha;
         l+=((lo?1.f:0.f)-l)*bandAlpha;m+=((mi?1.f:0.f)-m)*bandAlpha;h+=((hi?1.f:0.f)-h)*bandAlpha;
         const float bass=tick(lowBand,x),treble=tick(highBand,x),middle=x-bass-treble;
@@ -87,7 +89,15 @@ public:
         const float filtered=tick(dubFilter,previous);
         const float feedback=previous+(filtered-previous)*modeDub;
         feedbackHandoff.update(std::max(1.f,feedbackAge-1.f),mode);
-        const float injection=(enabled&&!tail)?(.48f*send+(active?regen*feedbackHandoff.gain()*feedback:0.f)):0.f;
+        // Peak envelopes constrain only recirculation when it would overload.
+        // Leave the first repeat, linear low-level tails and delay timing untouched.
+        const float direct=.48f*send;
+        sendPeak=std::max(std::abs(direct),sendPeak*peakRelease);
+        feedbackPeak=std::max(std::abs(feedback),feedbackPeak*peakRelease);
+        const float requestedGain=regen*feedbackHandoff.gain();
+        const float available=std::max(0.f,.85f-sendPeak);
+        const float safeGain=std::min(requestedGain,available/std::max(1e-6f,feedbackPeak));
+        const float injection=(enabled&&!tail)?(direct+(active?safeGain*feedback:0.f)):0.f;
         const float a=tap(oldTap,injection,oldAge);
         const float b=tap(newTap,injection,newAge);
         previous=tap(feedbackTap,injection,feedbackHandoff.tapAge());
@@ -291,6 +301,16 @@ int main(){
         std::cout<<"FEEDBACK_HEADROOM rate="<<sr<<" mode="<<mode<<" high_only="<<highOnly<<" peak="<<peak<<std::endl;
         assert(peak<.90f);
     }
+    // Quiet tails retain the full requested gain, without dynamic reduction.
+    // Count eight consecutive non-overlapping burst windows for all three FX.
+    for(int mode=0;mode<3;++mode)for(bool highOnly:{false,true}){
+        const double first=energy(mode,3000,1,1,0,1,highOnly);
+        const double eighth=energy(mode,3000,1,1,0,8,highOnly);
+        assert(first>0 && eighth>0);
+        const double ratio=eighth/first;
+        if(mode<2)assert(std::abs(ratio-std::pow(mode==0?.65:.84,7))<.005);
+        std::cout<<"LONG_TAIL mode="<<mode<<" high_only="<<highOnly<<" eighth_ratio="<<ratio<<std::endl;
+    }
     const int periods[]={1500,3000,6000,12000,18000,24000,48000,96000,192000,384000};
     for(int mode=0;mode<3;++mode){
         Channel channel(48000);
@@ -313,7 +333,7 @@ int main(){
             assert(std::abs(firstAmp-.24f)<.002f);
             assert(maxTail>.001f);
             if(mode<2){
-                const float expected=mode==0?.52f:.72f;
+                const float expected=mode==0?.65f:.84f;
                 assert(std::abs(second/firstAmp-expected)<.003f);
                 assert(std::abs(third/firstAmp-expected*expected)<.004f);
             }
