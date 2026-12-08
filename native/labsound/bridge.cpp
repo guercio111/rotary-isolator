@@ -181,6 +181,34 @@ int main(){
         for(int i=0;i<=period+1024;++i)assert(std::abs(run(0,1))<1e-8);
         std::cout<<"LEVEL_PRIMED mode="<<mode<<" period="<<period<<" peak_15ms="<<peak<<" explicit_reset_clean=1"<<std::endl;
     }
+    // Continuous render beyond two 34-second history wraps, followed by
+    // real control changes on the SAME instance (no reset between changes).
+    {
+        Channel c(48000);
+        float peak=0.f;
+        for(int i=0;i<75*48000;++i){
+            const int sec=i/48000,mode=(sec/5)%3,period=sec%10<5?24000:96000;
+            const float x=.18f*std::sin(6.283185307179586*731*i/48000)+.10f*std::sin(6.283185307179586*6301*i/48000);
+            const float y=c.process(x,period,period,1,period,true,mode,1,.65f,0,false,true,true);
+            assert(std::isfinite(y));peak=std::max(peak,std::abs(y));
+        }
+        // Select a short period, zero feedback, and a known continuous source.
+        auto measure=[&](float mix,float tone,float fb){
+            double e=0;
+            for(int i=0;i<96000;++i){
+                const float x=.18f*std::sin(6.283185307179586*1000*i/48000)+.1f*std::sin(6.283185307179586*8000*i/48000);
+                const float y=c.process(x,2400,2400,1,2400,true,1,mix,fb,tone,true,true,true);
+                assert(std::isfinite(y));
+                if(i>=72000)e+=y*y;
+            }
+            return std::sqrt(e/24000);
+        };
+        const double open=measure(1,0,0),closed=measure(0,0,0),reopen=measure(1,0,0);
+        const double dark=measure(1,-1,0),feedback=measure(1,0,.9f);
+        assert(open>.01 && closed<1e-6 && std::abs(reopen-open)<.002);
+        assert(dark<open*.95 && feedback>open*1.25);
+        std::cout<<"LIVE_AFTER_75S peak="<<peak<<" send="<<open<<" closed="<<closed<<" reopen="<<reopen<<" tone_dark="<<dark<<" fb="<<feedback<<std::endl;
+    }
     // Real LabSound control sweeps with MID+HIGH (user's normal selection).
     // Windowed input bursts isolate repeat amplitude from phase overlap.
     auto energy=[](int mode,float hz,float mix,float fb,float tone,int repeat,bool onlyHigh=false){
