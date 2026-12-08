@@ -4,8 +4,12 @@ import kotlin.math.*
 
 // Shared control snapshot, independent 1524 channels, synchronized reset.
 internal class StereoFxProcessor(private val sampleRate: Int, private val blockFrames: Int = 1024, historicalSelectableSend: Boolean = false, historicalVoicing1174: Boolean = false, isolateHistoricalMemory: Boolean = false, restored1506Audio: Boolean = false) {
-    private val left = SchroederReverb(sampleRate, sendToneV10 = !restored1506Audio, historicalSelectableSend = historicalSelectableSend, historicalVoicing1174 = historicalVoicing1174, isolateHistoricalMemory = isolateHistoricalMemory, restored1506Audio = restored1506Audio)
-    private val right = SchroederReverb(sampleRate, sendToneV10 = !restored1506Audio, historicalSelectableSend = historicalSelectableSend, historicalVoicing1174 = historicalVoicing1174, isolateHistoricalMemory = isolateHistoricalMemory, restored1506Audio = restored1506Audio)
+    // Legacy processors are retained only for explicitly selected A/B diagnostics.
+    private val left by lazy { SchroederReverb(sampleRate, sendToneV10 = !restored1506Audio, historicalSelectableSend = historicalSelectableSend, historicalVoicing1174 = historicalVoicing1174, isolateHistoricalMemory = isolateHistoricalMemory, restored1506Audio = restored1506Audio) }
+    private val right by lazy { SchroederReverb(sampleRate, sendToneV10 = !restored1506Audio, historicalSelectableSend = historicalSelectableSend, historicalVoicing1174 = historicalVoicing1174, isolateHistoricalMemory = isolateHistoricalMemory, restored1506Audio = restored1506Audio) }
+    private val nativeTiming=NativeFxTiming(sampleRate)
+    private val nativeReverbL by lazy { NativeReverbOnly(sampleRate) }
+    private val nativeReverbR by lazy { NativeReverbOnly(sampleRate) }
     private val reset = AtomicBoolean(false)
     private val l = ShortArray(blockFrames)
     private val r = ShortArray(blockFrames)
@@ -38,15 +42,15 @@ internal class StereoFxProcessor(private val sampleRate: Int, private val blockF
     fun setLimiterTestMode(mode: Int) {
         testMode = mode.coerceIn(0,17)
         val internalMode = if (testMode >= 3) 0 else testMode
-        left.setLimiterTestMode(internalMode); right.setLimiterTestMode(internalMode)
+        if(testMode!=17){left.setLimiterTestMode(internalMode); right.setLimiterTestMode(internalMode)}
     }
     fun observedSafetyFraction(count: Int) = if (testMode in 9..17) ((historicalLeft?.observedSafetySamples ?: 0)+(historicalRight?.observedSafetySamples ?: 0))/(2f*count.coerceAtLeast(1)) else if (testMode >= 3) (rawCheck?.safetySamples ?: 0)/(2f*count.coerceAtLeast(1)) else (left.observedSafetySamples + right.observedSafetySamples) / (2f * count.coerceAtLeast(1))
-    fun beginAudioCheck(enabled: Boolean) { left.beginAudioCheck(enabled); right.beginAudioCheck(enabled) }
+    fun beginAudioCheck(enabled: Boolean) { if(testMode!=17){left.beginAudioCheck(enabled); right.beginAudioCheck(enabled)} }
     fun observedMinGain() = if (testMode in 9..17) minOf(historicalLeft?.observedMinGain ?: 1f,historicalRight?.observedMinGain ?: 1f) else if (testMode >= 3) 1f else minOf(left.observedMinGain, right.observedMinGain)
     fun observedFraction(count: Int) = if (testMode in 9..17) ((historicalLeft?.observedLimited ?: 0)+(historicalRight?.observedLimited ?: 0))/(2f*count.coerceAtLeast(1)) else if (testMode >= 3) 0f else (left.observedLimited + right.observedLimited) / (2f * count.coerceAtLeast(1))
-    fun observedPrePeak() = if (testMode in 9..17) maxOf(historicalLeft?.observedPrePeak ?: 0f,historicalRight?.observedPrePeak ?: 0f) else if (testMode >= 3) rawPeak else maxOf(left.observedPrePeak, right.observedPrePeak)
+    fun observedPrePeak() = if (testMode==17) rawPeak else if (testMode in 9..16) maxOf(historicalLeft?.observedPrePeak ?: 0f,historicalRight?.observedPrePeak ?: 0f) else if (testMode >= 3) rawPeak else maxOf(left.observedPrePeak, right.observedPrePeak)
     fun observedRegenPeak() = if (testMode >= 3) 0f else maxOf(left.observedRegenPeak, right.observedRegenPeak)
-    fun getFxPhaseDelayMs(): Float = left.getFxPhaseDelayMs()
+    fun getFxPhaseDelayMs(): Float = if(testMode==17)nativeTiming.phaseMs() else left.getFxPhaseDelayMs()
     companion object {
         private val RAW_BEATS = floatArrayOf(1f/16f,1f/8f,1f/4f,1f/2f,3f/4f,1f,2f,4f,8f,16f)
         fun frames(shortCount: Int): Int {
@@ -101,17 +105,35 @@ internal class StereoFxProcessor(private val sampleRate: Int, private val blockF
     ) {
         require(count in 0..blockFrames && count*2 <= input.size && count*2 <= output.size)
         val resetNow = reset.getAndSet(false)
-        if(testMode!=17 && labHandle!=0L)closeNative()
+        if(testMode==17){
+            // Exclusive native production path: never execute or allocate the legacy delay DSP.
+            val fresh=resetNow || previousRawMode!=17
+            nativeTiming.render(rawTrace,count,delayBpm,delayDivision,delayManualMode,delayManualTimeMs,delayMode,delaySyncOffsetMs,fxPhaseOffsetMs,fresh)
+            for(i in 0 until count){l[i]=input[2*i];r[i]=input[2*i+1]}
+            nativeReverbL.process(l,wl,count,mixPercent,freeze,inputEnabled,reverbLowEnabled,reverbMidEnabled,reverbHighEnabled,reverbFeedbackPercent,reverbDecayPercent,reverbColorPercent)
+            nativeReverbR.process(r,wr,count,mixPercent,freeze,inputEnabled,reverbLowEnabled,reverbMidEnabled,reverbHighEnabled,reverbFeedbackPercent,reverbDecayPercent,reverbColorPercent)
+            for(i in 0 until count){output[2*i]=wl[i];output[2*i+1]=wr[i]}
+            if(delayEnabled || labHandle!=0L){
+                if(labHandle==0L)labHandle=LabSoundNative.create(sampleRate)
+                LabSoundNative.render(labHandle,input,output,count,rawTrace.old,rawTrace.next,rawTrace.blend,rawTrace.feedbackNext,delayEnabled,delayMode,delayMixPercent,delayFeedbackPercent,delayTonePercent,fxLowEnabled,fxMidEnabled,fxHighEnabled,fresh)
+            }
+            rawPeak=0f
+            for(i in 0 until count*2)rawPeak=maxOf(rawPeak,abs(output[i].toInt())/32768f)
+            previousRawMode=17
+            rawWasActive=delayEnabled
+            return
+        }
+        if(labHandle!=0L)closeNative()
         if (resetNow) { left.requestDelayReset(); right.requestDelayReset() }
         for (i in 0 until count) { l[i] = input[2*i]; r[i] = input[2*i+1] }
         left.diagnosticTapTrace = if (testMode >= 5) rawTrace else null
         left.process(l, wl, count, mixPercent, roomSize, hpHz, lpHz, freeze, inputEnabled, fadeMs, delayMixPercent, delayBpm, delayEnabled, delayFadeMs, delayDivision, delayManualTimeMs, delayManualMode, delayMode, delayFeedbackPercent, delayTonePercent, fxLowEnabled, fxMidEnabled, fxHighEnabled, reverbLowEnabled, reverbMidEnabled, reverbHighEnabled, reverbFeedbackPercent, reverbDecayPercent, reverbColorPercent, delaySyncOffsetMs, fxPhaseOffsetMs, reverbBeatPercent)
         // LabSound uses only the left clock trace. Both legacy audio outputs are
         // overwritten below; the right legacy engine has no timing consumers.
-        if (testMode != 17) right.process(r, wr, count, mixPercent, roomSize, hpHz, lpHz, freeze, inputEnabled, fadeMs, delayMixPercent, delayBpm, delayEnabled, delayFadeMs, delayDivision, delayManualTimeMs, delayManualMode, delayMode, delayFeedbackPercent, delayTonePercent, fxLowEnabled, fxMidEnabled, fxHighEnabled, reverbLowEnabled, reverbMidEnabled, reverbHighEnabled, reverbFeedbackPercent, reverbDecayPercent, reverbColorPercent, delaySyncOffsetMs, fxPhaseOffsetMs, reverbBeatPercent)
+        right.process(r, wr, count, mixPercent, roomSize, hpHz, lpHz, freeze, inputEnabled, fadeMs, delayMixPercent, delayBpm, delayEnabled, delayFadeMs, delayDivision, delayManualTimeMs, delayManualMode, delayMode, delayFeedbackPercent, delayTonePercent, fxLowEnabled, fxMidEnabled, fxHighEnabled, reverbLowEnabled, reverbMidEnabled, reverbHighEnabled, reverbFeedbackPercent, reverbDecayPercent, reverbColorPercent, delaySyncOffsetMs, fxPhaseOffsetMs, reverbBeatPercent)
         // Keep the entire normal engine running: no change to clock, phase,
         // history or feedback. Raw mode replaces only the audible stereo output.
-        if (testMode in 9..17) {
+        if (testMode in 9..16) {
             // Both historical channels receive the current engine's coordinates,
             // not their own clock. Native I/O, BPM, phase and UI stay untouched.
             val hl = historicalLeft ?: Historical1404Audio(sampleRate).also { historicalLeft = it }
@@ -134,22 +156,15 @@ internal class StereoFxProcessor(private val sampleRate: Int, private val blockF
             hl.headroomTest = testMode >= 10; hr.headroomTest = testMode >= 10
             hl.makeupTest = testMode >= 11; hr.makeupTest = testMode >= 11
             hl.extraMakeupTest = testMode == 12; hr.extraMakeupTest = testMode == 12
-            val native=testMode==17
-            hl.neutralVoicing = if(native)4 else if(testMode>=13) testMode-12 else 0; hr.neutralVoicing = hl.neutralVoicing
-            hl.reverbOnly=native; hr.reverbOnly=native
-            hl.process(l, wl, count, mixPercent, roomSize, hpHz, lpHz, freeze, inputEnabled, fadeMs, if(native)0 else delayMixPercent, delayBpm, delayEnabled && !native, delayFadeMs, delayDivision, delayManualTimeMs, delayManualMode, delayMode, delayFeedbackPercent, delayTonePercent, fxLowEnabled, fxMidEnabled, fxHighEnabled, reverbLowEnabled, reverbMidEnabled, reverbHighEnabled, reverbFeedbackPercent, reverbDecayPercent, reverbColorPercent, delaySyncOffsetMs, fxPhaseOffsetMs, reverbBeatPercent)
-            hr.process(r, wr, count, mixPercent, roomSize, hpHz, lpHz, freeze, inputEnabled, fadeMs, if(native)0 else delayMixPercent, delayBpm, delayEnabled && !native, delayFadeMs, delayDivision, delayManualTimeMs, delayManualMode, delayMode, delayFeedbackPercent, delayTonePercent, fxLowEnabled, fxMidEnabled, fxHighEnabled, reverbLowEnabled, reverbMidEnabled, reverbHighEnabled, reverbFeedbackPercent, reverbDecayPercent, reverbColorPercent, delaySyncOffsetMs, fxPhaseOffsetMs, reverbBeatPercent)
+            hl.neutralVoicing = if(testMode>=13) testMode-12 else 0; hr.neutralVoicing = hl.neutralVoicing
+            hl.reverbOnly=false; hr.reverbOnly=false
+            hl.process(l, wl, count, mixPercent, roomSize, hpHz, lpHz, freeze, inputEnabled, fadeMs, delayMixPercent, delayBpm, delayEnabled, delayFadeMs, delayDivision, delayManualTimeMs, delayManualMode, delayMode, delayFeedbackPercent, delayTonePercent, fxLowEnabled, fxMidEnabled, fxHighEnabled, reverbLowEnabled, reverbMidEnabled, reverbHighEnabled, reverbFeedbackPercent, reverbDecayPercent, reverbColorPercent, delaySyncOffsetMs, fxPhaseOffsetMs, reverbBeatPercent)
+            hr.process(r, wr, count, mixPercent, roomSize, hpHz, lpHz, freeze, inputEnabled, fadeMs, delayMixPercent, delayBpm, delayEnabled, delayFadeMs, delayDivision, delayManualTimeMs, delayManualMode, delayMode, delayFeedbackPercent, delayTonePercent, fxLowEnabled, fxMidEnabled, fxHighEnabled, reverbLowEnabled, reverbMidEnabled, reverbHighEnabled, reverbFeedbackPercent, reverbDecayPercent, reverbColorPercent, delaySyncOffsetMs, fxPhaseOffsetMs, reverbBeatPercent)
             if(count>0) rawTrace.lastTap = rawTrace.next[count-1]
             rawPeak=0f
             for(i in 0 until count) {
                 output[2*i]=wl[i]; output[2*i+1]=wr[i]
                 rawPeak=maxOf(rawPeak,abs(wl[i].toInt())/32768f,abs(wr[i].toInt())/32768f)
-            }
-            if(native && (delayEnabled || labHandle!=0L)){
-                if(labHandle==0L) labHandle=LabSoundNative.create(sampleRate)
-                LabSoundNative.render(labHandle,input,output,count,rawTrace.old,rawTrace.next,rawTrace.blend,rawTrace.feedbackNext,delayEnabled,delayMode,delayMixPercent,delayFeedbackPercent,delayTonePercent,fxLowEnabled,fxMidEnabled,fxHighEnabled,resetNow || previousRawMode!=17)
-                rawPeak=0f
-                for(i in 0 until count*2)rawPeak=maxOf(rawPeak,abs(output[i].toInt())/32768f)
             }
             previousRawMode=testMode
             rawWasActive=delayEnabled
@@ -1544,4 +1559,485 @@ internal object LabSoundNative {
     external fun create(rate:Int):Long
     external fun destroy(handle:Long)
     external fun render(handle:Long,input:ShortArray,output:ShortArray,count:Int,old:FloatArray,next:FloatArray,blend:FloatArray,feedbackAge:FloatArray,enabled:Boolean,mode:Int,mix:Int,fb:Int,tone:Int,low:Boolean,mid:Boolean,high:Boolean,reset:Boolean)
+}
+
+// Native route: only established phase arithmetic; no PCM, filters or echo buffers.
+internal class NativeFxTiming(private val sampleRate: Int) {
+    private val capacity = sampleRate * 34
+    private val beats = floatArrayOf(1f/16f,1f/8f,1f/4f,1f/2f,3f/4f,1f,2f,4f,8f,16f)
+    private var smoothedFxPhaseOffsetSamples = 0f
+    private var delayTransitionFromSamples = sampleRate * .5f
+    private var delayTransitionToSamples = sampleRate * .5f
+    private var delayTransitionPosition = 0
+    private var fixedPhaseHandoff = false
+    private var previousHandoffPhaseSamples = 0f
+    private var activeDelayDivision = -1
+    private var activeDelayMode = -1
+    private var delayTransitionLength = (sampleRate * .012f).toInt().coerceAtLeast(1)
+    private var delayDivisionSwitch = false
+    private var delayTargetCandidateSamples = sampleRate * .5f
+    private var delayTargetStableSamples = 0
+    private val delayTargetStabilitySamples = (sampleRate * .075f).toInt().coerceAtLeast(1)
+    private val resetFadeSamples = (sampleRate * .008f).toInt().coerceAtLeast(1)
+    private var resetRemaining = 0
+    fun phaseMs():Float = smoothedFxPhaseOffsetSamples * 1000f / sampleRate
+    fun render(trace:RawTapTrace,count:Int,delayBpm:Float,delayDivision:Int,delayManualMode:Boolean,
+               delayManualTimeMs:Float,delayMode:Int,delaySyncOffsetMs:Float,fxPhaseOffsetMs:Float,reset:Boolean) {
+        if(reset)resetRemaining=resetFadeSamples
+        val beatFraction=beats[delayDivision.coerceIn(0,9)]
+        val requestedMode=delayMode.coerceIn(0,2)
+        if(activeDelayMode == -1)activeDelayMode=requestedMode
+        val mode=if(delayDivisionSwitch) activeDelayMode else requestedMode
+        val modeChanged=mode!=activeDelayMode
+        val beatPeriodMs = 60000f / delayBpm.coerceIn(60f, 180f)
+        // Output-latency phase correction is expressed in the selected FX
+        // cycle for every division. Wrap to the nearest equivalent phase rather
+        // than clamping long subdivisions or leaving short ones uncorrected.
+        val fxPhasePeriodMs = if (delayManualMode) delayManualTimeMs.coerceIn(30f, if (mode == 0) 500f else 8000f) else beatPeriodMs * beatFraction
+        var divisionSyncOffsetMs = delaySyncOffsetMs % fxPhasePeriodMs
+        if (divisionSyncOffsetMs > fxPhasePeriodMs * 0.5f) divisionSyncOffsetMs -= fxPhasePeriodMs
+        if (divisionSyncOffsetMs < -fxPhasePeriodMs * 0.5f) divisionSyncOffsetMs += fxPhasePeriodMs
+        val requestedDelayMs = if (delayManualMode) {
+            // Manual SHORT DELAY is capped at 500 ms. The shared Beat division
+            // mode deliberately keeps the complete original 1/16..16 range.
+            val manualMaximumMs = if (mode == 0) 500f else 8000f
+            delayManualTimeMs.coerceIn(30f, manualMaximumMs)
+        } else {
+            beatPeriodMs * beatFraction + divisionSyncOffsetMs
+        }
+        val targetDelaySamples = (sampleRate * requestedDelayMs / 1000f)
+            .coerceIn(1f, (capacity - 2).toFloat())
+        // Keep the jog as a signed time correction. The audible read tap moves
+        // earlier/later by this amount; a separate unshifted tap feeds feedback.
+        // Keep division handoffs short relative to the selected FX cycle.
+        // A fixed 12 ms handoff consumes too much of a 1/16 or 1/8 beat and
+        // audibly smears its onset. Update only between handoffs so an active
+        // transition never changes duration halfway through.
+        if (!delayDivisionSwitch) {
+            // Short subdivisions need a tighter handoff: at 1/16, even a
+            // 2 ms crossfade occupies a noticeable part of the complete cycle.
+            // Keep the smoothstep crossfade, but shorten it only for 1/16 and
+            // 1/8; longer divisions retain the established transition curve.
+            val handoffFraction = if (delayDivision <= 1) 0.05f else 0.08f
+            val minimumHandoffMs = if (delayDivision == 0) 1.0f else 1.25f
+            val maximumHandoffMs = if (delayDivision <= 1) 6.0f else 12.0f
+            delayTransitionLength = (sampleRate * (fxPhasePeriodMs / 1000f * handoffFraction))
+                .coerceIn(sampleRate * minimumHandoffMs / 1000f,
+                    sampleRate * maximumHandoffMs / 1000f)
+                .toInt().coerceAtLeast(1)
+        }
+        val causalLongBeat = !delayManualMode && delayDivision >= 5
+        val boundedPhaseMs = if (causalLongBeat) {
+            fxPhaseOffsetMs.coerceIn(
+                1000f / sampleRate - requestedDelayMs,
+                (capacity - 2) * 1000f / sampleRate - requestedDelayMs
+            )
+        } else {
+            fxPhaseOffsetMs.coerceIn(-fxPhasePeriodMs * 0.5f, fxPhasePeriodMs * 0.5f)
+        }
+        val targetFxPhaseOffsetSamples = boundedPhaseMs * sampleRate / 1000f
+        // During a division handoff, settle the new phase correction within the
+        // same crossfade that changes the delay tap. Four smoothing time constants
+        // fit inside the handoff, avoiding a second audible phase movement afterward.
+        // Outside a handoff, retain division-scaled smoothing for steady operation.
+        // The shortest divisions need phase corrections to settle faster:
+        // the former 1.5 ms minimum consumed over 7% of a 1/16 cycle at
+        // 180 BPM. Use dedicated sub-millisecond response there while keeping
+        // the proven smoothing curve for all other divisions.
+        val steadyPhaseSmoothingSeconds = when (delayDivision) {
+            0 -> 0.00035f
+            1 -> 0.00060f
+            else -> (fxPhasePeriodMs / 1000f * 0.08f).coerceIn(0.0015f, 0.025f)
+        }
+        val handoffSeconds = delayTransitionLength.toFloat() / sampleRate
+        val fxPhaseSmoothingSeconds = if (delayDivisionSwitch) {
+            (handoffSeconds * 0.25f).coerceIn(0.0005f, 0.01f)
+        } else {
+            steadyPhaseSmoothingSeconds
+        }
+        val fxPhaseDelaySmoothing =
+            (1.0 - exp(-1.0 / (sampleRate * fxPhaseSmoothingSeconds))).toFloat()
+        val requestedDivision = delayDivision.coerceIn(0, 9)
+        if (requestedDivision != activeDelayDivision || modeChanged) {
+            // Beat-division changes are discrete. If another handoff is already
+            // running, queue the newest target instead of restarting mid-fade:
+            // restarting would jump the gain and create an audible thump.
+            if (!delayDivisionSwitch) {
+                val progress = (delayTransitionPosition.toFloat() / delayTransitionLength).coerceIn(0f, 1f)
+                val currentTap = if (delayTransitionPosition < delayTransitionLength) {
+                    val eased = progress * progress * (3f - 2f * progress)
+                    delayTransitionFromSamples +
+                        (delayTransitionToSamples - delayTransitionFromSamples) * eased
+                } else {
+                    delayTransitionToSamples
+                }
+                delayTransitionFromSamples = currentTap
+                delayTransitionToSamples = targetDelaySamples
+                delayTransitionPosition = 0
+                // Keep the old regenerated tail ONLY on the fading old tap.
+                // New feedback is generated solely from this division's history.
+                activeDelayMode = mode
+                fixedPhaseHandoff = causalLongBeat || activeDelayDivision >= 5
+                if (fixedPhaseHandoff) {
+                    previousHandoffPhaseSamples = smoothedFxPhaseOffsetSamples
+                    smoothedFxPhaseOffsetSamples = targetFxPhaseOffsetSamples
+                }
+                delayDivisionSwitch = true
+                // Do not acknowledge a queued division before its tap is installed.
+                activeDelayDivision = requestedDivision
+                delayTargetCandidateSamples = targetDelaySamples
+                delayTargetStableSamples = 0
+            }
+        } else {
+            // Do not restart the fade for every small BPM/TIME update. Wait until
+            // the target has been stable for 75 ms, then perform one clean handoff.
+            val targetJitterSamples = (targetDelaySamples * 0.002f).coerceAtLeast(sampleRate * 0.0005f)
+            if (abs(targetDelaySamples - delayTargetCandidateSamples) > targetJitterSamples) {
+                delayTargetCandidateSamples = targetDelaySamples
+                delayTargetStableSamples = 0
+            } else {
+                delayTargetStableSamples =
+                    (delayTargetStableSamples + count).coerceAtMost(delayTargetStabilitySamples)
+            }
+            val intervalChanged = delayTargetStableSamples >= delayTargetStabilitySamples &&
+                abs(targetDelaySamples - delayTransitionToSamples) > targetJitterSamples
+            // Long-beat phase changes use two stationary audible taps as well.
+            // Never slew a read pointer through recorded music.
+            val longPhaseChanged = causalLongBeat &&
+                abs(targetFxPhaseOffsetSamples - smoothedFxPhaseOffsetSamples) >= 4f
+            if (!delayDivisionSwitch && (intervalChanged || longPhaseChanged)) {
+                delayTransitionFromSamples = delayTransitionToSamples
+                // A tempo/phase adjustment within one division is not a new
+                // feedback session. Both taps may use the same history.
+                // A phase-only correction must not bypass the tempo debounce.
+                delayTransitionToSamples = if (intervalChanged) targetDelaySamples else delayTransitionFromSamples
+                delayTransitionPosition = 0
+                fixedPhaseHandoff = causalLongBeat
+                if (fixedPhaseHandoff) {
+                    previousHandoffPhaseSamples = smoothedFxPhaseOffsetSamples
+                    smoothedFxPhaseOffsetSamples = targetFxPhaseOffsetSamples
+                }
+                delayDivisionSwitch = true
+                delayTargetStableSamples = 0
+            }
+        }
+
+
+        for(i in 0 until count){
+            if (!causalLongBeat && !fixedPhaseHandoff) {
+                smoothedFxPhaseOffsetSamples +=
+                    (targetFxPhaseOffsetSamples - smoothedFxPhaseOffsetSamples) * fxPhaseDelaySmoothing
+            }
+            val phaseOffsetSamples = smoothedFxPhaseOffsetSamples
+            val transitionProgress = (delayTransitionPosition.toFloat() / delayTransitionLength).coerceIn(0f, 1f)
+            val transitionBlend = transitionProgress * transitionProgress * (3f - 2f * transitionProgress)
+
+            val oldPhaseSamples=if(fixedPhaseHandoff)previousHandoffPhaseSamples else phaseOffsetSamples
+            trace.old[i]=(delayTransitionFromSamples+oldPhaseSamples).coerceIn(1f,(capacity-2).toFloat())
+            trace.next[i]=(delayTransitionToSamples+phaseOffsetSamples).coerceIn(1f,(capacity-2).toFloat())
+            trace.blend[i]=transitionBlend
+            trace.feedbackOld[i]=delayTransitionFromSamples
+            trace.feedbackNext[i]=delayTransitionToSamples
+            if(delayTransitionPosition<delayTransitionLength)delayTransitionPosition++
+            else{
+                delayTransitionFromSamples=delayTransitionToSamples
+                delayDivisionSwitch=false
+                fixedPhaseHandoff=false
+            }
+            if(resetRemaining>0 && --resetRemaining==0){
+                smoothedFxPhaseOffsetSamples=targetFxPhaseOffsetSamples
+                delayTransitionFromSamples=targetDelaySamples
+                delayTransitionToSamples=targetDelaySamples
+                delayTransitionPosition=delayTransitionLength
+                delayDivisionSwitch=false
+                fixedPhaseHandoff=false
+                activeDelayDivision=requestedDivision
+                delayTargetCandidateSamples=targetDelaySamples
+                delayTargetStableSamples=0
+            }
+        }
+        if(count>0)trace.lastTap=trace.next[count-1]
+    }
+}
+
+// Exact historical FDN reverb, isolated from all Delay/Echo buffers and controls.
+internal class NativeReverbOnly(private val sampleRate:Int) {
+    private class AllPass(delay: Int, private val coefficient: Float) {
+        private val data = FloatArray(delay.coerceAtLeast(1))
+        private var index = 0
+
+        fun tick(input: Float): Float {
+            val delayed = data[index]
+            val output = delayed - coefficient * input
+            data[index] = input + coefficient * output
+            index++
+            if (index == data.size) index = 0
+            return output
+        }
+
+        fun clear() {
+            data.fill(0f)
+            index = 0
+        }
+    }
+
+    /**
+     * Fourth-order Linkwitz-Riley crossover (two Butterworth sections per
+     * branch). LOW and HIGH are phase-aligned at the crossover and have no
+     * resonant-Q boost. The two branches sum to a flat, unity-gain response.
+     */
+    private class Biquad(sampleRate: Int, cutoffHz: Float, highPass: Boolean) {
+        private val b0: Float
+        private val b1: Float
+        private val b2: Float
+        private val a1: Float
+        private val a2: Float
+        private var z1 = 0f
+        private var z2 = 0f
+
+        init {
+            val w0 = (2.0 * PI * cutoffHz / sampleRate).coerceIn(0.0001, PI - 0.0001)
+            val c = cos(w0)
+            val alpha = sin(w0) / (2.0 * 0.7071067811865476)
+            val a0 = 1.0 + alpha
+            val bb0 = if (highPass) (1.0 + c) * 0.5 else (1.0 - c) * 0.5
+            val bb1 = if (highPass) -(1.0 + c) else 1.0 - c
+            val bb2 = bb0
+            b0 = (bb0 / a0).toFloat()
+            b1 = (bb1 / a0).toFloat()
+            b2 = (bb2 / a0).toFloat()
+            a1 = (-2.0 * c / a0).toFloat()
+            a2 = ((1.0 - alpha) / a0).toFloat()
+        }
+
+        fun process(input: Float): Float {
+            val output = b0 * input + z1
+            z1 = b1 * input - a1 * output + z2
+            z2 = b2 * input - a2 * output
+            return output
+        }
+
+        fun clear() { z1 = 0f; z2 = 0f }
+    }
+
+    private class LinkwitzRileySplit(sampleRate: Int, cutoffHz: Float) {
+        private val low1 = Biquad(sampleRate, cutoffHz, false)
+        private val low2 = Biquad(sampleRate, cutoffHz, false)
+        private val high1 = Biquad(sampleRate, cutoffHz, true)
+        private val high2 = Biquad(sampleRate, cutoffHz, true)
+
+        fun processLow(input: Float): Float = low2.process(low1.process(input))
+        fun processHigh(input: Float): Float = high2.process(high1.process(input))
+        fun clear() {
+            low1.clear(); low2.clear(); high1.clear(); high2.clear()
+        }
+    }
+
+    private class DelayLine(delay: Int) {
+        private val data = FloatArray(delay.coerceAtLeast(1))
+        private var index = 0
+        var damped = 0f
+            private set
+
+        fun read(damping: Float): Float {
+            val delayed = data[index]
+            damped = delayed * (1f - damping) + damped * damping
+            return damped
+        }
+
+        fun write(value: Float) {
+            data[index] = value
+            index++
+            if (index == data.size) index = 0
+        }
+
+        fun clear() {
+            data.fill(0f)
+            index = 0
+            damped = 0f
+        }
+    }
+
+    // Incommensurate delay lengths reduce obvious periodic ringing.
+    // Longer incommensurate delays disperse the tail and reduce the
+    // beat-like, metallic comb pattern.
+    private val delayTimes = floatArrayOf(
+        0.0531f, 0.0617f, 0.0709f, 0.0823f,
+        0.0957f, 0.1091f, 0.1237f, 0.1391f
+    )
+    private val lines = delayTimes.map { DelayLine((sampleRate * it).toInt()) }.toTypedArray()
+    private val inputDiffusers = arrayOf(
+        AllPass((sampleRate * 0.0037f).toInt(), 0.62f),
+        AllPass((sampleRate * 0.0053f).toInt(), 0.62f),
+        AllPass((sampleRate * 0.0079f).toInt(), 0.62f),
+        AllPass((sampleRate * 0.0113f).toInt(), 0.62f)
+    )
+    private val outputDiffusers = arrayOf(
+        AllPass((sampleRate * 0.0041f).toInt(), 0.66f),
+        AllPass((sampleRate * 0.0067f).toInt(), 0.66f),
+        AllPass((sampleRate * 0.0097f).toInt(), 0.66f),
+        AllPass((sampleRate * 0.0131f).toInt(), 0.66f),
+        AllPass((sampleRate * 0.0173f).toInt(), 0.66f),
+        AllPass((sampleRate * 0.0217f).toInt(), 0.66f),
+        AllPass((sampleRate * 0.0263f).toInt(), 0.66f)
+    )
+
+    // Use independent injection and pickup codes with full Hadamard spectra.
+    // The previous codes each had four zero Walsh components, leaving half of
+    // the FDN modes unexcited or unheard. These codes couple to and pick up all
+    // eight modes, reducing modal holes that can make the tail pulse on hits.
+    private val inputPattern = intArrayOf(1, 1, -1, 1, -1, -1, 1, -1)
+    private val outputPattern = intArrayOf(1, -1, -1, 1, 1, -1, 1, -1)
+    private val matrix = FloatArray(8)
+    private var hpX = 0f
+    private var hpY = 0f
+    private var hp2X = 0f
+    private var hp2Y = 0f
+    private var lpY = 0f
+    // Restore the proven independent return envelopes from Build 907.
+    // Delay/Echo peaks must never duck the Reverb return.
+    private var reverbLimiter = 1f
+    private var smoothedSend = 0f
+    private val reverbPreDelayBuffer = FloatArray(sampleRate * 2)
+    private var reverbPreDelayWriteIndex = 0
+    private var smoothedReverbPreDelaySamples = 0f
+    private var smoothedReverbFilterHz = 14000f
+    // The FILTER control also damps the recirculating FDN tail, not just its input.
+    // This one-pole coefficient maps the selected cutoff to a stable feedback low-pass.
+    private var smoothedReverbDamping = exp((-2.0 * PI * 14000.0 / sampleRate).toFloat())
+
+    // Independent crossover instances for the Reverb spectral selectors.
+    private val reverbLowMidSplit = LinkwitzRileySplit(sampleRate, 250f)
+    private val reverbMidHighSplit = LinkwitzRileySplit(sampleRate, 2500f)
+    private val reverbBandSmoothing = (1.0 - exp(-1.0 / (sampleRate * 0.035))).toFloat()
+    private var smoothedReverbLow = 1f
+    private var smoothedReverbMid = 1f
+    private var smoothedReverbHigh = 1f
+
+
+    // Normalized 8-point Hadamard transform: an energy-preserving feedback matrix.
+    private fun hadamard(v: FloatArray) {
+        var step = 1
+        while (step < 8) {
+            var base = 0
+            while (base < 8) {
+                for (j in 0 until step) {
+                    val a = v[base + j]
+                    val b = v[base + j + step]
+                    v[base + j] = a + b
+                    v[base + j + step] = a - b
+                }
+                base += step * 2
+            }
+            step *= 2
+        }
+        val norm = 0.35355339f
+        for (i in 0 until 8) v[i] *= norm
+    }
+
+
+    fun process(input:ShortArray,output:ShortArray,count:Int,mixPercent:Int,freeze:Boolean,inputEnabled:Boolean,
+                reverbLowEnabled:Boolean,reverbMidEnabled:Boolean,reverbHighEnabled:Boolean,
+                reverbFeedbackPercent:Int,reverbDecayPercent:Int,reverbColorPercent:Int) {
+        val sendTarget=if(inputEnabled)mixPercent.coerceIn(0,100)/100f else 0f
+        val sendSmoothing=(1.0-exp(-1.0/(sampleRate*.012))).toFloat().coerceIn(.000001f,1f)
+        // Build 861 T3 voicing: TONE sets the input high-pass and feedback-loop high-cut.
+        val reverbTone = reverbColorPercent.coerceIn(0, 100) / 100f
+        val hp = 320f + reverbTone * 360f
+        val requestedLp = 8500f + reverbTone * 9500f
+        val filterSmoothing = (1.0 - exp(-1.0 / (sampleRate * 0.025))).toFloat()
+        // Fixed 8 ms pre-delay: the T3 reverb runs independently of the Delay/Echo BPM clock.
+        val targetPreDelaySamples = (sampleRate * 0.008f)
+            .coerceIn(1f, (reverbPreDelayBuffer.size - 2).toFloat())
+        val preDelaySmoothing = (1.0 - exp(-1.0 / (sampleRate * 0.025))).toFloat()
+        val hpA = exp((-2.0 * PI * hp / sampleRate).toFloat())
+
+        // Fixed natural decay while SEND is open; FEEDBACK takes over after SEND closes.
+        val feedback = when {
+            freeze -> 0.965f
+            !inputEnabled -> (0.70f +
+                reverbFeedbackPercent.coerceIn(0, 100) / 100f * 0.285f).coerceIn(0.70f, 0.985f)
+            else -> (0.78f +
+                reverbDecayPercent.coerceIn(0, 100) / 100f * 0.18f).coerceIn(0.78f, 0.96f)
+        }
+        // FILTER is now a true high-cut inside the feedback loop. A one-pole
+        // coefficient of exp(-2*pi*fc/fs) gives progressively darker, less resonant
+        // repeats as the cutoff is lowered, while remaining stable at both extremes.
+        val targetReverbDamping = exp((-2.0 * PI * requestedLp / sampleRate).toFloat())
+
+
+        for(i in 0 until count){
+            val source=input[i]/32768f
+            // Reverb selectors use their own crossover state and untouched PCM.
+            // FX LOW/MID/HIGH therefore affect only the Beat FX delay input.
+            val reverbLowBand = reverbLowMidSplit.processLow(source)
+            val reverbUpperBand = reverbLowMidSplit.processHigh(source)
+            val reverbMidBand = reverbMidHighSplit.processLow(reverbUpperBand)
+            val reverbHighBand = reverbMidHighSplit.processHigh(reverbUpperBand)
+            val allReverbBandsSelected = reverbLowEnabled && reverbMidEnabled && reverbHighEnabled
+            smoothedReverbLow += ((if (reverbLowEnabled) 1f else 0f) - smoothedReverbLow) * reverbBandSmoothing
+            smoothedReverbMid += ((if (reverbMidEnabled) 1f else 0f) - smoothedReverbMid) * reverbBandSmoothing
+            smoothedReverbHigh += ((if (reverbHighEnabled) 1f else 0f) - smoothedReverbHigh) * reverbBandSmoothing
+            val reverbInput = if (allReverbBandsSelected) {
+                source
+            } else {
+                reverbLowBand * smoothedReverbLow +
+                    reverbMidBand * smoothedReverbMid +
+                    reverbHighBand * smoothedReverbHigh
+            }
+
+            // The Reverb's own TONE high-pass follows its independent band selection.
+            val hpOut1 = hpA * (hpY + reverbInput - hpX)
+            hpX = reverbInput
+            hpY = hpOut1
+            val hpOut2 = hpA * (hp2Y + hpOut1 - hp2X)
+            hp2X = hpOut1
+            hp2Y = hpOut2
+            smoothedReverbFilterHz += (requestedLp - smoothedReverbFilterHz) * filterSmoothing
+            smoothedReverbDamping += (targetReverbDamping - smoothedReverbDamping) * filterSmoothing
+            val lpA = (1f - exp((-2.0 * PI * smoothedReverbFilterHz / sampleRate).toFloat())).coerceIn(0.001f, 1f)
+            lpY += lpA * (hpOut2 - lpY)
+
+            smoothedSend += (sendTarget - smoothedSend) * sendSmoothing
+            smoothedReverbPreDelaySamples += (targetPreDelaySamples - smoothedReverbPreDelaySamples) * preDelaySmoothing
+
+            val safePreDelayWrite = Math.floorMod(reverbPreDelayWriteIndex, reverbPreDelayBuffer.size)
+            reverbPreDelayBuffer[safePreDelayWrite] = if (freeze || !inputEnabled) 0f else lpY * smoothedSend
+            var preDelayRead = (safePreDelayWrite.toDouble() - smoothedReverbPreDelaySamples.toDouble()) % reverbPreDelayBuffer.size.toDouble()
+            if (preDelayRead < 0.0) preDelayRead += reverbPreDelayBuffer.size.toDouble()
+            val preDelayIndex = preDelayRead.toInt().coerceIn(0, reverbPreDelayBuffer.size - 1)
+            val preDelayNext = if (preDelayIndex >= reverbPreDelayBuffer.size - 1) 0 else preDelayIndex + 1
+            val preDelayFraction = (preDelayRead - preDelayIndex).toFloat().coerceIn(0f,1f)
+            val delayedExcitation = reverbPreDelayBuffer[preDelayIndex] +
+                (reverbPreDelayBuffer[preDelayNext] - reverbPreDelayBuffer[preDelayIndex]) * preDelayFraction
+            reverbPreDelayWriteIndex = if (safePreDelayWrite + 1 >= reverbPreDelayBuffer.size) 0 else safePreDelayWrite + 1
+            var excitation = delayedExcitation * 0.56f
+            for (diffuser in inputDiffusers) excitation = diffuser.tick(excitation)
+
+            var wet = 0f
+            for (n in 0 until 8) {
+                val delayed = lines[n].read(smoothedReverbDamping)
+                matrix[n] = delayed
+                wet += delayed * outputPattern[n]
+            }
+
+            // Orthogonal feedback disperses energy across all delay paths instead
+            // of returning eight individually recognizable echo trains.
+            hadamard(matrix)
+            for (n in 0 until 8) {
+                lines[n].write(excitation * inputPattern[n] + matrix[n] * feedback)
+            }
+
+            wet *= 0.375f
+            for (diffuser in outputDiffusers) wet = diffuser.tick(wet)
+
+
+            val reverbReturn=wet*1.55f
+            val reverbMagnitude=abs(reverbReturn)
+            val reverbTarget=if(reverbMagnitude>.90f).90f/reverbMagnitude else 1f
+            reverbLimiter=if(reverbTarget<reverbLimiter)reverbTarget else reverbLimiter+(1f-reverbLimiter)*.002f
+            val safe=(reverbReturn*reverbLimiter).coerceIn(-.90f,.90f)
+            output[i]=(safe*32767f).toInt().coerceIn(-32768,32767).toShort()
+        }
+    }
 }
