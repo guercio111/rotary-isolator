@@ -39,10 +39,10 @@ class Channel {
     lab::ContextRenderLock lock;
     lab::DelayDSPKernel oldTap,newTap,feedbackTap;
     FeedbackHandoff feedbackHandoff;
-    lab::Biquad lowBand,highBand,dubFilter,toneLow,toneHigh;
-    float previous=0,wet=0,regen=0,modeDub=0,l=1,m=1,h=1,toneDb=0;
+    lab::Biquad lowBand,highBand,dubFilter;
+    float previous=0,wet=0,regen=0,modeDub=0,l=1,m=1,h=1;
     float alpha,bandAlpha;
-    int tail=0,fadeLength,coeffFrames=0;
+    int tail=0,fadeLength;
     bool started=false;
     static float tick(lab::Biquad& filter,float x){float y=0;filter.process(&x,&y,1);return y;}
     float tap(lab::DelayDSPKernel& kernel,float x,float age){
@@ -55,12 +55,11 @@ public:
         lowBand.setLowpassParams(250.0/(sr*.5),0);
         highBand.setHighpassParams(2500.0/(sr*.5),0);
         dubFilter.setLowpassParams(4200.0/(sr*.5),0);
-        toneLow.setLowShelfParams(1000.0/(sr*.5),0);toneHigh.setHighShelfParams(3500.0/(sr*.5),0);
     }
     void clear(){
         oldTap.reset();newTap.reset();feedbackTap.reset();feedbackHandoff.clear();
-        lowBand.reset();highBand.reset();dubFilter.reset();toneLow.reset();toneHigh.reset();
-        previous=wet=regen=modeDub=toneDb=0;l=m=h=1;tail=coeffFrames=0;started=false;
+        lowBand.reset();highBand.reset();dubFilter.reset();
+        previous=wet=regen=modeDub=0;l=m=h=1;tail=0;started=false;
     }
     void reset(){if(started && !tail)tail=fadeLength;}
     float process(float x,float oldAge,float newAge,float blend,float feedbackAge,bool enabled,int mode,float mix,float fb,float tone,bool lo,bool mi,bool hi){
@@ -85,14 +84,12 @@ public:
         const float b=tap(newTap,injection,newAge);
         previous=tap(feedbackTap,injection,feedbackHandoff.tapAge());
         const float delayed=a+(b-a)*clamp(blend,0,1);
-        toneDb+=(tone-toneDb)*alpha;
-        if((coeffFrames++ & 31)==0){
-            toneLow.setLowShelfParams(1500.0/(rate*.5),-24.f*std::max(0.f,toneDb));
-            toneHigh.setHighShelfParams(2500.0/(rate*.5),24.f*std::min(0.f,toneDb));
-        }
-        const float colored=tick(toneHigh,tick(toneLow,delayed));
+        // Diagnostic: physical TONE bypass at EVERY knob position.
+        // No shelf objects, coefficient updates, or filter processing.
+        // Leave the audible tap, regeneration, send and clock unchanged.
+        (void)tone;
         const float fade=tail?float(tail)/fadeLength:1.f;
-        const float y=colored*wet*fade;
+        const float y=delayed*wet*fade;
         if(tail && --tail==0)clear();
         return std::isfinite(y)?y:0.f;
     }
@@ -206,8 +203,20 @@ int main(){
         const double open=measure(1,0,0),closed=measure(0,0,0),reopen=measure(1,0,0);
         const double dark=measure(1,-1,0),feedback=measure(1,0,.9f);
         assert(open>.01 && closed<1e-6 && std::abs(reopen-open)<.002);
-        assert(dark<open*.95 && feedback>open*1.25);
+        assert(std::abs(dark-open)<.002 && feedback>open*1.25);
         std::cout<<"LIVE_AFTER_75S peak="<<peak<<" send="<<open<<" closed="<<closed<<" reopen="<<reopen<<" tone_dark="<<dark<<" fb="<<feedback<<std::endl;
+    }
+    // Bit-identical output even while the TONE knob is moved on live audio.
+    {
+        Channel fixed(48000),moving(48000);
+        for(int i=0;i<48000*3;++i){
+            const int mode=(i/24000)%3,period=(i/24000)%2?12000:24000;
+            const float x=.18f*std::sin(6.283185307179586*731*i/48000)+.1f*std::sin(6.283185307179586*6301*i/48000);
+            const float a=fixed.process(x,period,period,1,period,true,mode,1,.7f,0,false,true,true);
+            const float b=moving.process(x,period,period,1,period,true,mode,1,.7f,float(i%2000)/1000.f-1.f,false,true,true);
+            assert(a==b);
+        }
+        std::cout<<"TONE_PHYSICAL_BYPASS bit_identical=1"<<std::endl;
     }
     // Real LabSound control sweeps with MID+HIGH (user's normal selection).
     // Windowed input bursts isolate repeat amplitude from phase overlap.
@@ -236,7 +245,8 @@ int main(){
         assert(std::abs(second50/second100-std::pow(.5,.65))<.005);
         const double toneLeft=20*std::log10(energy(mode,8000,1,0,-1,1,highOnly)/energy(mode,8000,1,0,0,1,highOnly));
         const double toneRight=20*std::log10(energy(mode,500,1,0,1,1,highOnly)/energy(mode,500,1,0,0,1,highOnly));
-        assert(toneLeft< -18 && toneRight< -13);
+        // A true bypass must produce exactly the same return at both extremes.
+        assert(std::abs(toneLeft)<1e-8 && std::abs(toneRight)<1e-8);
         std::cout<<"CONTROLS_1603 mode="<<mode<<" high_only="<<highOnly<<" send_50_ratio="<<mid/full<<" fb_50_second="<<second50/full<<" fb_100_second="<<second100/full<<" tone_left_db="<<toneLeft<<" tone_right_db="<<toneRight<<std::endl;
     }
     // A coherent hot input can still overload the external Android mix.
