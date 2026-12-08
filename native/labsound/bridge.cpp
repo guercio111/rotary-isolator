@@ -467,7 +467,7 @@ int main(){
     // instance throughout. Synthetic repeated transient plus two steady tones.
     // Report protection activity separately from timing handoff activity.
     // Diagnostic only: no production changes or assertion of listening quality.
-    for(int beat:{2,4,8})for(int mode:{1,2})for(bool highOnly:{false,true}){
+    for(int beat:{1,2,4,8,16})for(int mode:{0,1,2})for(bool highOnly:{false,true}){
         constexpr int sr=48000;
         const int period=sr*beat/2;
         Channel c(sr);
