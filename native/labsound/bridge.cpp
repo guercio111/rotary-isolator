@@ -97,11 +97,38 @@ public:
         return std::isfinite(y)?y:0.f;
     }
 };
+// Output-only headroom control. Preserve the feedback loop, tap geometry,
+// polarity, tone and the existing reverb return. No additional audio latency.
+class WetHeadroom {
+    float gain=1.f;
+    int hold=0;
+    const int holdFrames;
+    const float release;
+public:
+    explicit WetHeadroom(float sr):holdFrames(std::max(1,int(sr*.100f))),release(1.f-std::exp(-1.f/(sr*.200f))){}
+    void clear(){gain=1.f;hold=0;}
+    float apply(float wet,float l,float r){
+        constexpr float limit=.90f;
+        const float peak=std::abs(wet);
+        if(peak>1e-12f){
+            // Both channels receive the same wet gain; respect the direction
+            // of the added signal and the already-rendered reverb level.
+            const float room=wet>0.f?limit-std::max(l,r):limit+std::min(l,r);
+            const float allowed=clamp(room/peak,0.f,1.f);
+            if(allowed<gain){gain=allowed;hold=holdFrames;}
+            else if(hold>0){--hold;}
+            else{gain=std::min(allowed,gain+(1.f-gain)*release);}
+        }else if(hold>0){--hold;}
+        else{gain+=(1.f-gain)*release;}
+        return wet*gain;
+    }
+};
 class Stereo {
     Channel left;
+    WetHeadroom headroom;
 public:
-    explicit Stereo(float sr):left(sr){}
-    void reset(){left.reset();}
+    explicit Stereo(float sr):left(sr),headroom(sr){}
+    void reset(){left.reset();headroom.clear();}
     void process(const int16_t* in,int16_t* out,int n,const float* oldAge,const float* newAge,const float* blend,const float* feedbackAge,bool enabled,int mode,int mix,int feedback,int tone,bool lo,bool mi,bool hi){
         const float m=clamp(mix/100.f,0,1),fb=clamp(feedback/90.f,0,1),t=clamp((tone-50)/50.f,-1,1);
         for(int i=0;i<n;++i){
@@ -109,10 +136,11 @@ public:
             // Dry playback is external; existing reverb return remains untouched.
             const float mono=(float(in[2*i])+float(in[2*i+1]))/65536.f;
             const float a=left.process(mono,oldAge[i],newAge[i],blend[i],feedbackAge[i],enabled,mode,m,fb,t,lo,mi,hi);
-            const float b=a;
-            // Diagnostic: invert only the delay WET return. Reverb, loop and clock unchanged.
-            out[2*i]=int16_t(clamp(out[2*i]/32768.f-a,-.90f,.90f)*32767.f);
-            out[2*i+1]=int16_t(clamp(out[2*i+1]/32768.f-b,-.90f,.90f)*32767.f);
+            const float l=clamp(out[2*i]/32768.f,-.90f,.90f),r=clamp(out[2*i+1]/32768.f,-.90f,.90f);
+            // Preserve the 1616 negative WET polarity for an isolated A/B test.
+            const float w=headroom.apply(-a,l,r);
+            out[2*i]=int16_t(clamp(l+w,-.90f,.90f)*32767.f);
+            out[2*i+1]=int16_t(clamp(r+w,-.90f,.90f)*32767.f);
         }
     }
 };
@@ -122,6 +150,27 @@ public:
 #include <iostream>
 int main(){
     using frequalizer::Channel;
+    // Gate on low-level transparency, overload bound, common stereo gain,
+    // held gain at a coherent peak, and recovery after overload.
+    for(int sr:{44100,48000}){
+        frequalizer::WetHeadroom h(sr);
+        assert(h.apply(.2f,.1f,-.2f)==.2f);
+        assert(h.apply(-.2f,.1f,-.2f)==-.2f);
+        const float l=.17f,r=-.13f;
+        for(int i=0;i<sr*2;++i){
+            const float x=1.35f*std::sin(6.283185307179586*4000*i/sr);
+            const float w=h.apply(x,l,r);
+            assert(std::abs(l+w)<=.900001f && std::abs(r+w)<=.900001f);
+            assert(std::abs(w)<=std::abs(x)+1e-7f);
+        }
+        h.clear();
+        const float peak=h.apply(1.35f,0.f,0.f);
+        assert(std::abs(peak-.90f)<1e-6f);
+        for(int i=0;i<sr/20;++i)assert(std::abs(h.apply(.2f,0.f,0.f)-.2f*(.90f/1.35f))<1e-6f);
+        for(int i=0;i<sr*3;++i)h.apply(0.f,0.f,0.f);
+        assert(std::abs(h.apply(.2f,0.f,0.f)-.2f)<.001f);
+        std::cout<<"WET_HEADROOM rate="<<sr<<" overload_safe=1 recovery=1"<<std::endl;
+    }
     // Rapid beat / effect changes: old loop fades to zero before selecting
     // the latest requested age, then recovers in 2 ms. No clock changes.
     {
