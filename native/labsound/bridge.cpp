@@ -39,7 +39,7 @@ class Channel {
     lab::ContextRenderLock lock;
     lab::DelayDSPKernel oldTap,newTap,feedbackTap;
     FeedbackHandoff feedbackHandoff;
-    lab::Biquad lowBand,highBand,dubFilter,toneLow,toneHigh;
+    lab::Biquad lowBand,upperBand,highBand,dubFilter,toneLow,toneHigh;
     float previous=0,wet=0,regen=0,modeDub=0,l=1,m=1,h=1,toneDb=0;
     float alpha,bandAlpha;
     int tail=0,fadeLength,coeffFrames=0;
@@ -53,13 +53,14 @@ public:
     explicit Channel(float sr):rate(sr),ctx(sr),lock(&ctx),oldTap(34.0,sr),newTap(34.0,sr),feedbackTap(34.0,sr),feedbackHandoff(sr){
         alpha=1-std::exp(-1.f/(sr*.015f));bandAlpha=1-std::exp(-1.f/(sr*.006f));fadeLength=std::max(1,int(sr*.008f));
         lowBand.setLowpassParams(250.0/(sr*.5),0);
+        upperBand.setHighpassParams(250.0/(sr*.5),0);
         highBand.setHighpassParams(2500.0/(sr*.5),0);
         dubFilter.setLowpassParams(4200.0/(sr*.5),0);
         toneLow.setLowShelfParams(1000.0/(sr*.5),0);toneHigh.setHighShelfParams(3500.0/(sr*.5),0);
     }
     void clear(){
         oldTap.reset();newTap.reset();feedbackTap.reset();feedbackHandoff.clear();
-        lowBand.reset();highBand.reset();dubFilter.reset();toneLow.reset();toneHigh.reset();
+        lowBand.reset();upperBand.reset();highBand.reset();dubFilter.reset();toneLow.reset();toneHigh.reset();
         previous=wet=regen=modeDub=toneDb=0;l=m=h=1;tail=coeffFrames=0;started=false;
     }
     void reset(){if(started && !tail)tail=fadeLength;}
@@ -76,7 +77,13 @@ public:
         regen+=((active?target:0.f)-regen)*alpha;modeDub+=((mode==2?1.f:0.f)-modeDub)*alpha;wet+=((active&&!tail?std::pow(clamp(mix,0,1),.65f):0.f)-wet)*alpha;
         l+=((lo?1.f:0.f)-l)*bandAlpha;m+=((mi?1.f:0.f)-m)*bandAlpha;h+=((hi?1.f:0.f)-h)*bandAlpha;
         const float bass=tick(lowBand,x),treble=tick(highBand,x),middle=x-bass-treble;
-        const float send=bass*l+middle*m+treble*h;
+        // 1616 A/B: MID+HIGH must not use the phase-rotated subtraction x-LP(x).
+        // A direct Butterworth HP removes the +2.09 dB overshoot near 318 Hz.
+        // Continuous weights preserve smooth band changes; all other settled masks
+        // (including HIGH only and full-band) retain their original responses.
+        const float upper=tick(upperBand,x);
+        const float upperWeight=std::max(0.f,std::min(m,h)-l);
+        const float send=bass*l+middle*m+treble*h+upperWeight*(upper-(x-bass));
         const float filtered=tick(dubFilter,previous);
         const float feedback=previous+(filtered-previous)*modeDub;
         feedbackHandoff.update(std::max(1.f,feedbackAge-1.f),mode);
@@ -122,6 +129,22 @@ public:
 #include <iostream>
 int main(){
     using frequalizer::Channel;
+    // Compare steady MID+HIGH versus full band using actual upstream filters.
+    // Feedback off; neutral tone; identical stationary read ages.
+    for(int sr:{44100,48000}){
+        Channel all(sr),upper(sr);
+        const int period=sr/4;
+        double allEnergy=0,upperEnergy=0;
+        for(int i=0;i<sr*3;++i){
+            const float x=.1f*std::sin(6.283185307179586*318*i/sr);
+            const float a=all.process(x,period,period,1,period,true,1,1,0,0,true,true,true);
+            const float b=upper.process(x,period,period,1,period,true,1,1,0,0,false,true,true);
+            if(i>=2*sr){allEnergy+=double(a)*a;upperEnergy+=double(b)*b;}
+        }
+        const double ratio=std::sqrt(upperEnergy/allEnergy);
+        assert(ratio>.82 && ratio<.88);
+        std::cout<<"MID_HIGH_DIRECT rate="<<sr<<" ratio_318Hz="<<ratio<<std::endl;
+    }
     // Rapid beat / effect changes: old loop fades to zero before selecting
     // the latest requested age, then recovers in 2 ms. No clock changes.
     {
