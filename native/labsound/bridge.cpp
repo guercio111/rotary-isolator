@@ -3,7 +3,111 @@
 #include <cstdint>
 #include "internal/DelayDSPKernel.h"
 #include "internal/Biquad.h"
+// DaisySP upstream SoftLimit/SoftClip, extracted without modification.
+// Source: https://github.com/daisyaudio/DaisySP/blob/master/Source/Utility/dsp.h
+// Git blob: 619abdb5014b3b167f27457ab635608a0bd2a6a9
+/*
+Copyright (c) 2020 Electrosmith, Corp, Emilie Gillet
+DaisySP, copyright (c) 2020 Electrosmith, Corp. 
+
+Published under the MIT license:
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+-------------------------------------------------------------------------------
+
+Plaits, copyright 2016 Emilie Gillet (emilie.o.gillet@gmail.com)
+
+Published under the MIT license:
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+-------------------------------------------------------------------------------
+
+Soundpipe, copyright 2015 Paul Batchelor
+
+Published under the MIT license:
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+*/
+namespace daisysp {
+/** Soft Limiting function ported extracted from pichenettes/stmlib */
+inline float SoftLimit(float x)
+{
+    return x * (27.f + x * x) / (27.f + 9.f * x * x);
+}
+
+/** Soft Clipping function extracted from pichenettes/stmlib */
+inline float SoftClip(float x)
+{
+    if(x < -3.0f)
+        return -1.0f;
+    else if(x > 3.0f)
+        return 1.0f;
+    else
+        return SoftLimit(x);
+}
+
+
+}
 namespace frequalizer {
+// Unity below knee, slope 1 at knee. Shape only the audible delay return,
+// never its feedback tap or the separately rendered reverb.
+inline float softWet(float x){
+    constexpr float knee=.72f, span=.18f;
+    const float a=std::abs(x);
+    if(a<=knee)return x;
+    return std::copysign(knee+span*daisysp::SoftClip((a-knee)/span),x);
+}
+
 inline float clamp(float x,float lo,float hi){return std::max(lo,std::min(x,hi));}
 // Change the recirculation read only at zero loop gain. Never sum two
 // correlated feedback taps, slew through old audio, or change the BPM clock.
@@ -125,7 +229,7 @@ public:
             // 1600 clean baseline, mono send and a single LabSound delay loop.
             // Dry playback is external; existing reverb return remains untouched.
             const float mono=(float(in[2*i])+float(in[2*i+1]))/65536.f;
-            const float a=left.process(mono,oldAge[i],newAge[i],blend[i],feedbackAge[i],enabled,mode,m,fb,t,lo,mi,hi);
+            const float a=softWet(left.process(mono,oldAge[i],newAge[i],blend[i],feedbackAge[i],enabled,mode,m,fb,t,lo,mi,hi));
             const float b=a;
             // Diagnostic: invert only the delay WET return. Reverb, loop and clock unchanged.
             out[2*i]=int16_t(clamp(out[2*i]/32768.f-a,-.90f,.90f)*32767.f);
@@ -139,6 +243,22 @@ public:
 #include <iostream>
 int main(){
     using frequalizer::Channel;
+    // DaisySP transfer: exact bypass, symmetry, monotonicity and smooth knee.
+    {
+        float prior=0.f;
+        for(int i=0;i<=20000;++i){
+            const float x=i*.0001f;
+            const float y=frequalizer::softWet(x);
+            assert(std::isfinite(y) && y>=prior-1e-6f && y<=.900001f);
+            assert(frequalizer::softWet(-x)==-y);
+            if(x<=.72f)assert(y==x);
+            prior=y;
+        }
+        assert(frequalizer::softWet(.9f)<.9f && frequalizer::softWet(.9f)>.85f);
+        assert(std::abs((frequalizer::softWet(.7201f)-.72f)/.0001f-1.f)<.002f);
+        std::cout<<"DAISY_SOFT_WET knee=.72 ceiling=.90 normal_signal_identity=1"<<std::endl;
+    }
+
     // Compare steady MID+HIGH versus full band using actual upstream filters.
     // Feedback off; neutral tone; identical stationary read ages.
     for(int sr:{44100,48000}){
