@@ -188,7 +188,7 @@ public:
         if(!started){started=true;modeDub=mode==2?1.f:0.f;}
         if(!enabled&&!tail)reset();
         // Longer feedback experiment from 1622; preserve curve, timing and routing.
-        const float target=(mode==0?.65f:(mode==1?.84f:.82f))*std::pow(clamp(fb,0,1),.65f);
+        const float target=(mode==0?.42f:(mode==1?.68f:.66f))*std::pow(clamp(fb,0,1),.65f);
         regen+=((active?target:0.f)-regen)*alpha;modeDub+=((mode==2?1.f:0.f)-modeDub)*alpha;wet+=((active&&!tail?std::pow(clamp(mix,0,1),.65f):0.f)-wet)*alpha;
         l+=((lo?1.f:0.f)-l)*bandAlpha;m+=((mi?1.f:0.f)-m)*bandAlpha;h+=((hi?1.f:0.f)-h)*bandAlpha;
         const float bass=tick(lowBand,x),treble=tick(highBand,x),middle=x-bass-treble;
@@ -568,7 +568,7 @@ int main(){
         const double eighth=energy(mode,3000,1,1,0,8,highOnly);
         assert(first>0 && eighth>0);
         const double ratio=eighth/first;
-        if(mode<2)assert(std::abs(ratio-std::pow(mode==0?.65:.84,7))<.005);
+        if(mode<2)assert(std::abs(ratio-std::pow(mode==0?.42:.68,7))<.005);
         std::cout<<"LONG_TAIL mode="<<mode<<" high_only="<<highOnly<<" eighth_ratio="<<ratio<<std::endl;
     }
     const int periods[]={1500,3000,6000,12000,18000,24000,48000,96000,192000,384000};
@@ -593,7 +593,7 @@ int main(){
             assert(std::abs(firstAmp-.24f)<.002f);
             assert(maxTail>.001f);
             if(mode<2){
-                const float expected=mode==0?.65f:.84f;
+                const float expected=mode==0?.42f:.68f;
                 assert(std::abs(second/firstAmp-expected)<.003f);
                 assert(std::abs(third/firstAmp-expected*expected)<.004f);
             }
