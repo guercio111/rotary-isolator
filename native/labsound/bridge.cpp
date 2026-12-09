@@ -178,6 +178,7 @@ public:
     void reset(){if(started && !tail)tail=fadeLength;}
 #ifdef LABSOUND_HOST_TEST
     float diagRequested=0.f,diagSafe=0.f,diagHandoff=1.f;
+    bool diagnosticLinearLoop=false;
 #endif
     float process(float x,float oldAge,float newAge,float blend,float feedbackAge,bool enabled,int mode,float mix,float fb,float tone,bool lo,bool mi,bool hi){
         // Keep the direct delay line primed at zero LEVEL for immediate
@@ -223,7 +224,10 @@ public:
         }
         const float requestedGain=regen*feedbackHandoff.gain();
         const float available=std::max(0.f,.85f-sendPeak);
-        const float safeGain=std::min(requestedGain,available/std::max(1e-6f,feedbackPeak));
+        float safeGain=std::min(requestedGain,available/std::max(1e-6f,feedbackPeak));
+#ifdef LABSOUND_HOST_TEST
+        if(diagnosticLinearLoop)safeGain=requestedGain;
+#endif
         const float injection=(enabled&&!tail)?direct:0.f;
         if(active&&!wasActive){historyFrames=0;historyFade=0.f;outgoingValid=0;}
         wasActive=active;
@@ -560,6 +564,25 @@ int main(){
         }
         assert(std::sqrt(residual/period)<.002); // stale regenerated history must not dominate reopened direct signal
         std::cout<<"REOPEN_HISTORY beat="<<beat<<" mode="<<mode<<" residual_rms="<<std::sqrt(residual/period)<<" reference_rms="<<std::sqrt(reference/period)<<" residual_peak="<<peak<<std::endl;
+    }
+    // Host-only A/B: isolate nonlinear peak protection from linear feedback.
+    for(int period:{1500,3000,6000,12000,18000,24000,48000,96000,192000,384000})
+    for(int mode:{0,1,2})for(bool highOnly:{false,true})for(float amp:{.15f,.45f,.85f}){
+        constexpr int sr=48000;
+        Channel normal(sr),linear(sr);linear.diagnosticLinearLoop=true;
+        double diff=0,ref=0,ratio=0;int n=0,limited=0;float peak=0;
+        for(int i=0;i<period*7+sr;++i){
+            const float x=amp*std::sin(6.283185307179586*3200*i/sr);
+            const float a=normal.process(x,period,period,1,period,true,mode,1,1,0,false,!highOnly,true);
+            const float b=linear.process(x,period,period,1,period,true,mode,1,1,0,false,!highOnly,true);
+            assert(std::isfinite(a)&&std::isfinite(b));
+            if(i<period*5)continue;
+            diff+=double(a-b)*(a-b);ref+=double(b)*b;
+            ratio+=normal.diagRequested>1e-6f?normal.diagSafe/normal.diagRequested:1.f;
+            limited+=normal.diagSafe+1e-5f<normal.diagRequested;
+            peak=std::max(peak,std::abs(b));++n;
+        }
+        std::cout<<"LIMITER_AB period="<<period<<" mode="<<mode<<" high_only="<<highOnly<<" amp="<<amp<<" relative_difference="<<std::sqrt(diff/std::max(1e-20,ref))<<" gain_ratio="<<ratio/n<<" limited_fraction="<<double(limited)/n<<" unprotected_peak="<<peak<<std::endl;
     }
     // Quiet tails retain the full requested gain, without dynamic reduction.
     // Count eight consecutive non-overlapping burst windows for all three FX.
