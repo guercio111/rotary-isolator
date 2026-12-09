@@ -39,6 +39,27 @@ fun main(){
         check(timing.phaseMs()==ref.getFxPhaseDelayMs())
     }
     println("PASS: standalone native timing matches original scheduler sample for sample, all divisions and manual phase")
+    // Eighth-beat phase sweep: report actual audible and feedback tap ages.
+    for (bpm in listOf(100f,120f,140f)) {
+        val period=60000f/bpm/8f
+        val probe=NativeFxTiming(RATE)
+        val tr=RawTapTrace(B)
+        for (offset in listOf(0f,period*.49f,-period*.49f,0f)) {
+            var maxStep=0f
+            var last=Float.NaN
+            repeat(20) {
+                probe.render(tr,B,bpm,1,false,231f,1,0f,offset,false)
+                for(i in 0 until B) {
+                    if(last.isFinite()) maxStep=max(maxStep,abs(tr.next[i]-last))
+                    last=tr.next[i]
+                    check(tr.next[i].isFinite() && tr.next[i]>=1f)
+                    check(abs(tr.feedbackNext[i]-period*RATE/1000f)<1f)
+                }
+            }
+            println("EIGHTH_PHASE bpm=$bpm offset=$offset audibleMs=${last*1000f/RATE} feedbackMs=${tr.feedbackNext[B-1]*1000f/RATE} maxStep=$maxStep")
+            check(abs(last*1000f/RATE-(period+offset))<0.1f)
+        }
+    }
     val rv=NativeReverbOnly(RATE)
     val rvRef=Historical1404Audio(RATE).apply{reverbOnly=true}
     val signal=ShortArray(B)
