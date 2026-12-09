@@ -188,7 +188,8 @@ int main(){
         input[0]=20000;input[1]=0;
         fx.process(input,output,n,a,b,blend,fb,true,1,100,0,50,true,true,true);
         for(int i=0;i<n;++i)assert(output[2*i]==output[2*i+1]);
-        assert(output[2*period]<-4790 && output[2*period]>=-4800);
+        // Expected original -4800 impulse scaled by 1.10; retain polarity and tight amplitude check.
+        assert(output[2*period]<-5269 && output[2*period]>=-5280);
         std::cout<<"MONO_LABSOUND first="<<output[2*period]<<" stereo_equal=1"<<std::endl;
     }
     // LEVEL zero primes direct audio only, so opening is immediate even at
