@@ -80,38 +80,25 @@ jobs:
           mkdir -p extracted/RotaryIsolator/app/src/main/assets
           cp DESIGNER_DEFAULT_LAYOUT.json extracted/RotaryIsolator/app/src/main/assets/frequalizer-default-tablet-layout.json
 
-      - name: Apply S25 landscape-only tablet geometry
+      - name: Apply S25 portrait-only adaptive geometry
         run: |
           python3 - <<'PY'
           from pathlib import Path
           import re
           root = Path("extracted/RotaryIsolator/app/src/main")
-          src = root / "java/com/example/rotaryisolator"
-          p = src / "MainActivity.kt"
+          p = root / "java/com/example/rotaryisolator/MainActivity.kt"
           s = p.read_text()
-          for old,new in [
-              ("ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR","ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE"),
-              ("phonePortrait = min(windowWidthDp, windowHeightDp) < 600","phonePortrait = false"),
-              ("if (phonePortrait && wideLayout) min(windowWidthDp","if (wideLayout) min(windowWidthDp"),
-              ("val nextPhone=if(w>0 && h>0) min(w,h)<600 else phonePortrait","val nextPhone=false"),
-              ("val newPhone = min(view.width,view.height) / density < 600f","val newPhone = false"),
-              ("if(newPhone && newWide) min(","if(newWide) min(")
-          ]:
-              assert s.count(old)==1, old
-              s=s.replace(old,new)
-          p.write_text(s)
-          p=src / "UiLayoutProfiles.kt"
-          s=p.read_text()
-          assert s.count("val tablet = smallestScreenWidthDp >= 600")==1
-          p.write_text(s.replace("val tablet = smallestScreenWidthDp >= 600","val tablet = true"))
-          p=root / "AndroidManifest.xml"
-          s=p.read_text()
-          m=next(m for m in re.finditer(r'<activity\b[^>]*>',s) if "MainActivity" in m.group())
-          tag=m.group()
+          old = "ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR"
+          assert s.count(old)==1
+          p.write_text(s.replace(old,"ActivityInfo.SCREEN_ORIENTATION_PORTRAIT"))
+          p = root / "AndroidManifest.xml"
+          s = p.read_text()
+          m = next(m for m in re.finditer(r'<activity\b[^>]*>',s) if "MainActivity" in m.group())
+          tag = m.group()
           if 'android:screenOrientation=' in tag:
-              tag=re.sub(r'android:screenOrientation="[^"]*"', 'android:screenOrientation="sensorLandscape"',tag)
+              tag = re.sub(r'android:screenOrientation="[^"]*"', 'android:screenOrientation="portrait"',tag)
           else:
-              tag=tag[:-1]+' android:screenOrientation="sensorLandscape">'
+              tag = tag[:-1]+' android:screenOrientation="portrait">'
           p.write_text(s[:m.start()]+tag+s[m.end():])
           PY
 
@@ -290,5 +277,5 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: FREQUALIZER-S25-landscape-build${{ github.run_number }}
+          name: FREQUALIZER-S25-portrait-build${{ github.run_number }}
           path: extracted/RotaryIsolator/app/build/outputs/apk/debug/app-debug.apk
