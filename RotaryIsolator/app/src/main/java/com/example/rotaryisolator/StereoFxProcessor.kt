@@ -1628,6 +1628,8 @@ internal class NativeFxTiming(private val sampleRate: Int) {
                 .toInt().coerceAtLeast(1)
         }
         val causalLongBeat = !delayManualMode && delayDivision >= 5
+        val stationaryEighth = !delayManualMode && delayDivision == 1
+        val stationaryPhase = causalLongBeat || stationaryEighth
         val boundedPhaseMs = if (causalLongBeat) {
             fxPhaseOffsetMs.coerceIn(
                 1000f / sampleRate - requestedDelayMs,
@@ -1678,7 +1680,7 @@ internal class NativeFxTiming(private val sampleRate: Int) {
                 // Keep the old regenerated tail ONLY on the fading old tap.
                 // New feedback is generated solely from this division's history.
                 activeDelayMode = mode
-                fixedPhaseHandoff = causalLongBeat || activeDelayDivision >= 5
+                fixedPhaseHandoff = stationaryPhase || activeDelayDivision >= 5 || activeDelayDivision == 1
                 if (fixedPhaseHandoff) {
                     previousHandoffPhaseSamples = smoothedFxPhaseOffsetSamples
                     smoothedFxPhaseOffsetSamples = targetFxPhaseOffsetSamples
@@ -1704,7 +1706,7 @@ internal class NativeFxTiming(private val sampleRate: Int) {
                 abs(targetDelaySamples - delayTransitionToSamples) > targetJitterSamples
             // Long-beat phase changes use two stationary audible taps as well.
             // Never slew a read pointer through recorded music.
-            val longPhaseChanged = causalLongBeat &&
+            val longPhaseChanged = stationaryPhase &&
                 abs(targetFxPhaseOffsetSamples - smoothedFxPhaseOffsetSamples) >= 4f
             if (!delayDivisionSwitch && (intervalChanged || longPhaseChanged)) {
                 delayTransitionFromSamples = delayTransitionToSamples
@@ -1713,7 +1715,7 @@ internal class NativeFxTiming(private val sampleRate: Int) {
                 // A phase-only correction must not bypass the tempo debounce.
                 delayTransitionToSamples = if (intervalChanged) targetDelaySamples else delayTransitionFromSamples
                 delayTransitionPosition = 0
-                fixedPhaseHandoff = causalLongBeat
+                fixedPhaseHandoff = stationaryPhase
                 if (fixedPhaseHandoff) {
                     previousHandoffPhaseSamples = smoothedFxPhaseOffsetSamples
                     smoothedFxPhaseOffsetSamples = targetFxPhaseOffsetSamples
@@ -1725,7 +1727,7 @@ internal class NativeFxTiming(private val sampleRate: Int) {
 
 
         for(i in 0 until count){
-            if (!causalLongBeat && !fixedPhaseHandoff) {
+            if (!stationaryPhase && !fixedPhaseHandoff) {
                 smoothedFxPhaseOffsetSamples +=
                     (targetFxPhaseOffsetSamples - smoothedFxPhaseOffsetSamples) * fxPhaseDelaySmoothing
             }
