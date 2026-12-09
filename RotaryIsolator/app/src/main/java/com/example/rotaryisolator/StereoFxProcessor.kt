@@ -1738,7 +1738,7 @@ internal class NativeFxTiming(private val sampleRate: Int) {
             trace.next[i]=(delayTransitionToSamples+phaseOffsetSamples).coerceIn(1f,(capacity-2).toFloat())
             trace.blend[i]=transitionBlend
             trace.feedbackOld[i]=delayTransitionFromSamples
-            trace.feedbackNext[i]=delayTransitionToSamples
+            trace.feedbackNext[i]=if (!delayManualMode && activeDelayDivision == 1 && delayDivision == 1) sampleRate * beatPeriodMs / 8000f else delayTransitionToSamples
             if(delayTransitionPosition<delayTransitionLength)delayTransitionPosition++
             else{
                 delayTransitionFromSamples=delayTransitionToSamples
