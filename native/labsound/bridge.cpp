@@ -150,7 +150,7 @@ class Channel {
     lab::Biquad lowBand,upperBand,highBand,dubFilter,toneLow,toneHigh;
     float previous=0,wet=0,regen=0,modeDub=0,l=1,m=1,h=1,toneDb=0;
     float alpha,bandAlpha,peakRelease;
-    float sendPeak=0.f,feedbackPeak=0.f;
+    float sendPeak=0.f,feedbackPeak=0.f, protection=1.f;
     int tail=0,fadeLength,coeffFrames=0;
     bool started=false;
     static float tick(lab::Biquad& filter,float x){float y=0;filter.process(&x,&y,1);return y;}
@@ -170,7 +170,7 @@ public:
     }
     void clear(){
         oldTap.reset();newTap.reset();feedbackTap.reset();regenOldTap.reset();regenNewTap.reset();regenFeedbackTap.reset();outgoingTap.reset();feedbackHandoff.clear();
-        outgoingFrames=outgoingValid=0;outgoingAge=0.f;
+        outgoingFrames=outgoingValid=0;outgoingAge=0.f;protection=1.f;
         historyFrames=0;wasActive=false;historyFade=0.f;
         lowBand.reset();upperBand.reset();highBand.reset();dubFilter.reset();toneLow.reset();toneHigh.reset();
         previous=wet=regen=modeDub=toneDb=sendPeak=feedbackPeak=0;l=m=h=1;tail=coeffFrames=0;started=false;
@@ -208,7 +208,7 @@ public:
         // keeping its already-written tail audible at its original delay.
         if(active && wasActive && priorAge>0.f && std::abs(currentAge-priorAge)>rate*.001f){
             outgoingAge=priorAge+1.f;outgoingFrames=0;outgoingValid=historyFrames;
-            historyFrames=0;sendPeak=feedbackPeak=0.f;
+            historyFrames=0;sendPeak=feedbackPeak=0.f;protection=1.f;
         }
         // Peak envelopes constrain only recirculation when it would overload.
         // Leave the first repeat, linear low-level tails and delay timing untouched.
@@ -223,7 +223,13 @@ public:
         }
         const float requestedGain=regen*feedbackHandoff.gain();
         const float available=std::max(0.f,.85f-sendPeak);
-        const float safeGain=std::min(requestedGain,available/std::max(1e-6f,feedbackPeak));
+        // Instant safety attack, gradual recovery only while peak protection is needed.
+        // Never exceed the original safe gain; leave quiet linear tails unchanged.
+        const float ceiling=available/std::max(1e-6f,feedbackPeak);
+        const float allowed=requestedGain>1e-6f?clamp(ceiling/requestedGain,0.f,1.f):1.f;
+        if(!active||fb<=0.f||tail)protection=1.f;
+        else protection=std::min(allowed,protection+(1.f-protection)*(1.f-std::exp(-1.f/(rate*.080f))));
+        const float safeGain=std::min(requestedGain*protection,ceiling);
         const float injection=(enabled&&!tail)?direct:0.f;
         if(active&&!wasActive){historyFrames=0;historyFade=0.f;outgoingValid=0;}
         wasActive=active;
