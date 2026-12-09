@@ -115,7 +115,7 @@ internal class StereoFxProcessor(private val sampleRate: Int, private val blockF
             for(i in 0 until count){output[2*i]=wl[i];output[2*i+1]=wr[i]}
             if(delayEnabled || labHandle!=0L){
                 if(labHandle==0L)labHandle=LabSoundNative.create(sampleRate)
-                LabSoundNative.render(labHandle,input,output,count,rawTrace.old,rawTrace.next,rawTrace.blend,rawTrace.feedbackNext,delayEnabled,delayMode,delayMixPercent,delayFeedbackPercent,delayTonePercent,fxLowEnabled,fxMidEnabled,fxHighEnabled,fresh)
+                LabSoundNative.render(labHandle,input,output,count,rawTrace.old,rawTrace.next,rawTrace.blend,rawTrace.feedbackNext,delayEnabled,delayMode,delayMixPercent,delayFeedbackPercent,delayTonePercent,fxLowEnabled,fxMidEnabled,fxHighEnabled,fresh,nativeTiming.installedDivision())
             }
             rawPeak=0f
             for(i in 0 until count*2)rawPeak=maxOf(rawPeak,abs(output[i].toInt())/32768f)
@@ -1558,7 +1558,7 @@ internal object LabSoundNative {
     init { System.loadLibrary("frequalizer_labsound") }
     external fun create(rate:Int):Long
     external fun destroy(handle:Long)
-    external fun render(handle:Long,input:ShortArray,output:ShortArray,count:Int,old:FloatArray,next:FloatArray,blend:FloatArray,feedbackAge:FloatArray,enabled:Boolean,mode:Int,mix:Int,fb:Int,tone:Int,low:Boolean,mid:Boolean,high:Boolean,reset:Boolean)
+    external fun render(handle:Long,input:ShortArray,output:ShortArray,count:Int,old:FloatArray,next:FloatArray,blend:FloatArray,feedbackAge:FloatArray,enabled:Boolean,mode:Int,mix:Int,fb:Int,tone:Int,low:Boolean,mid:Boolean,high:Boolean,reset:Boolean,division:Int)
 }
 
 // Native route: only established phase arithmetic; no PCM, filters or echo buffers.
@@ -1580,6 +1580,7 @@ internal class NativeFxTiming(private val sampleRate: Int) {
     private val delayTargetStabilitySamples = (sampleRate * .075f).toInt().coerceAtLeast(1)
     private val resetFadeSamples = (sampleRate * .008f).toInt().coerceAtLeast(1)
     private var resetRemaining = 0
+    fun installedDivision():Int = activeDelayDivision
     fun phaseMs():Float = smoothedFxPhaseOffsetSamples * 1000f / sampleRate
     fun render(trace:RawTapTrace,count:Int,delayBpm:Float,delayDivision:Int,delayManualMode:Boolean,
                delayManualTimeMs:Float,delayMode:Int,delaySyncOffsetMs:Float,fxPhaseOffsetMs:Float,reset:Boolean) {
