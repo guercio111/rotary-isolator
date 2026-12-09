@@ -561,6 +561,26 @@ int main(){
         assert(std::sqrt(residual/period)<.002); // stale regenerated history must not dominate reopened direct signal
         std::cout<<"REOPEN_HISTORY beat="<<beat<<" mode="<<mode<<" residual_rms="<<std::sqrt(residual/period)<<" reference_rms="<<std::sqrt(reference/period)<<" residual_peak="<<peak<<std::endl;
     }
+    // Native A/B: same wet signal, compare both output polarities without
+    // changing production. Report correlation and clipping separately.
+    for(int period:{1500,3000,6000,12000,18000,24000,48000,96000,192000,384000})
+    for(int mode:{0,1,2})for(bool highOnly:{false,true})for(float tone:{-1.f,0.f,1.f}){
+        constexpr int sr=48000;
+        Channel c(sr);
+        double dryE=0,wetE=0,cross=0,plusE=0,minusE=0;
+        int n=0,plusClip=0,minusClip=0;
+        for(int i=0;i<period*6+sr;++i){
+            const int pos=i%(sr/2);
+            const float x=.12f*std::sin(6.283185307179586*731*i/sr)+.10f*std::sin(6.283185307179586*3200*i/sr)+.24f*std::exp(-float(pos)/(sr*.025f))*std::sin(6.283185307179586*5100*i/sr);
+            const float w=frequalizer::softWet(c.process(x,period,period,1,period,true,mode,1,1,tone,false,!highOnly,true));
+            assert(std::isfinite(w));
+            if(i<period*5)continue;
+            dryE+=double(x)*x;wetE+=double(w)*w;cross+=double(x)*w;
+            plusE+=double(x+w)*(x+w);minusE+=double(x-w)*(x-w);
+            plusClip+=std::abs(x+w)>.9f;minusClip+=std::abs(x-w)>.9f;++n;
+        }
+        std::cout<<"NATIVE_POLARITY period="<<period<<" mode="<<mode<<" high_only="<<highOnly<<" tone="<<tone<<" corr="<<cross/std::sqrt(std::max(1e-20,dryE*wetE))<<" plus_rms="<<std::sqrt(plusE/n)<<" minus_rms="<<std::sqrt(minusE/n)<<" plus_clip="<<plusClip<<" minus_clip="<<minusClip<<std::endl;
+    }
     // Quiet tails retain the full requested gain, without dynamic reduction.
     // Count eight consecutive non-overlapping burst windows for all three FX.
     for(int mode=0;mode<3;++mode)for(bool highOnly:{false,true}){
