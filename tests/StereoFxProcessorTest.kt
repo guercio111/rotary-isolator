@@ -39,6 +39,14 @@ fun main(){
         check(timing.phaseMs()==ref.getFxPhaseDelayMs())
     }
     println("PASS: standalone native timing matches original scheduler sample for sample, all divisions and manual phase")
+    val experimental=NativeFxTiming(RATE,true)
+    val et=RawTapTrace(B)
+    repeat(12){ experimental.render(et,B,120f,1,false,231f,1,7f,-30f,it==0) }
+    experimental.render(et,B,120f,1,false,231f,1,7f,30f,false)
+    check(experimental.installedDivision()==1)
+    check(et.next.all{it.isFinite() && it>0f})
+    check(et.feedbackNext.all{abs(it-3000f)<0.1f})
+    println("PASS: eighth experiment B targeted timing check")
     val rv=NativeReverbOnly(RATE)
     val rvRef=Historical1404Audio(RATE).apply{reverbOnly=true}
     val signal=ShortArray(B)
