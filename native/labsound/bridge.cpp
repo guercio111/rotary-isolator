@@ -145,6 +145,7 @@ class Channel {
     int historyFrames=0, outgoingFrames=0, outgoingValid=0;
     float outgoingAge=0.f;
     bool wasActive=false;
+    int historyDivision=-1; bool divisionPending=false;
     float historyFade=0.f;
     FeedbackHandoff feedbackHandoff;
     lab::Biquad lowBand,upperBand,highBand,dubFilter,toneLow,toneHigh;
@@ -171,7 +172,7 @@ public:
     void clear(){
         oldTap.reset();newTap.reset();feedbackTap.reset();regenOldTap.reset();regenNewTap.reset();regenFeedbackTap.reset();outgoingTap.reset();feedbackHandoff.clear();
         outgoingFrames=outgoingValid=0;outgoingAge=0.f;
-        historyFrames=0;wasActive=false;historyFade=0.f;
+        historyFrames=0;wasActive=false;historyDivision=-1;divisionPending=false;historyFade=0.f;
         lowBand.reset();upperBand.reset();highBand.reset();dubFilter.reset();toneLow.reset();toneHigh.reset();
         previous=wet=regen=modeDub=toneDb=sendPeak=feedbackPeak=0;l=m=h=1;tail=coeffFrames=0;started=false;
     }
@@ -179,7 +180,7 @@ public:
 #ifdef LABSOUND_HOST_TEST
     float diagRequested=0.f,diagSafe=0.f,diagHandoff=1.f;
 #endif
-    float process(float x,float oldAge,float newAge,float blend,float feedbackAge,bool enabled,int mode,float mix,float fb,float tone,bool lo,bool mi,bool hi){
+    float process(float x,float oldAge,float newAge,float blend,float feedbackAge,bool enabled,int mode,float mix,float fb,float tone,bool lo,bool mi,bool hi,int division=-1){
         // Keep the direct delay line primed at zero LEVEL for immediate
         // reopening, but do not secretly regenerate echoes while closed.
         // Only explicit OFF or RST clears history.
@@ -201,12 +202,14 @@ public:
         const float send=bass*l+middle*m+treble*h+upperWeight*(upper-(x-bass));
         const float filtered=tick(dubFilter,previous);
         const float feedback=previous+(filtered-previous)*modeDub;
+        if(division>=0 && division!=historyDivision){divisionPending=historyDivision>=0;historyDivision=division;}
         const float priorAge=feedbackHandoff.tapAge();
         feedbackHandoff.update(std::max(1.f,feedbackAge-1.f),mode);
         const float currentAge=feedbackHandoff.tapAge();
         // Handoff changes the loop read at zero gain. Retire the old epoch,
         // keeping its already-written tail audible at its original delay.
-        if(active && wasActive && priorAge>0.f && std::abs(currentAge-priorAge)>rate*.001f){
+        if(active && wasActive && priorAge>0.f && std::abs(currentAge-priorAge)>rate*.001f && (division<0 || divisionPending)){
+            divisionPending=false;
             outgoingAge=priorAge+1.f;outgoingFrames=0;outgoingValid=historyFrames;
             historyFrames=0;sendPeak=feedbackPeak=0.f;
         }
@@ -225,7 +228,7 @@ public:
         const float available=std::max(0.f,.85f-sendPeak);
         const float safeGain=std::min(requestedGain,available/std::max(1e-6f,feedbackPeak));
         const float injection=(enabled&&!tail)?direct:0.f;
-        if(active&&!wasActive){historyFrames=0;historyFade=0.f;outgoingValid=0;}
+        if(active&&!wasActive){divisionPending=false;historyFrames=0;historyFade=0.f;outgoingValid=0;}
         wasActive=active;
         if(active)historyFrames=std::min(historyFrames+1,int(34.f*rate));
         historyFade=active?1.f:std::max(0.f,historyFade-1.f/fadeLength);
@@ -272,13 +275,13 @@ class Stereo {
 public:
     explicit Stereo(float sr):left(sr){}
     void reset(){left.reset();}
-    void process(const int16_t* in,int16_t* out,int n,const float* oldAge,const float* newAge,const float* blend,const float* feedbackAge,bool enabled,int mode,int mix,int feedback,int tone,bool lo,bool mi,bool hi){
+    void process(const int16_t* in,int16_t* out,int n,const float* oldAge,const float* newAge,const float* blend,const float* feedbackAge,bool enabled,int mode,int mix,int feedback,int tone,bool lo,bool mi,bool hi,int division=-1){
         const float m=clamp(mix/100.f,0,1),fb=clamp(feedback/90.f,0,1),t=clamp((tone-50)/50.f,-1,1);
         for(int i=0;i<n;++i){
             // 1600 clean baseline, mono send and a single LabSound delay loop.
             // Dry playback is external; existing reverb return remains untouched.
             const float mono=(float(in[2*i])+float(in[2*i+1]))/65536.f;
-            const float a=softWet(left.process(mono,oldAge[i],newAge[i],blend[i],feedbackAge[i],enabled,mode,m,fb,t,lo,mi,hi));
+            const float a=softWet(left.process(mono,oldAge[i],newAge[i],blend[i],feedbackAge[i],enabled,mode,m,fb,t,lo,mi,hi,division));
             const float b=a;
             // Diagnostic: invert only the delay WET return. Reverb, loop and clock unchanged.
             out[2*i]=int16_t(clamp(out[2*i]/32768.f-a,-.90f,.90f)*32767.f);
@@ -609,14 +612,14 @@ extern "C" JNIEXPORT jlong JNICALL Java_com_example_rotaryisolator_LabSoundNativ
     catch(...){env->ThrowNew(env->FindClass("java/lang/IllegalStateException"),"LabSound allocation failed");return 0;}
 }
 extern "C" JNIEXPORT void JNICALL Java_com_example_rotaryisolator_LabSoundNative_destroy(JNIEnv*,jobject,jlong handle){delete reinterpret_cast<Stereo*>(handle);}
-extern "C" JNIEXPORT void JNICALL Java_com_example_rotaryisolator_LabSoundNative_render(JNIEnv* env,jobject,jlong handle,jshortArray input,jshortArray output,jint n,jfloatArray oldAge,jfloatArray newAge,jfloatArray blend,jfloatArray feedbackAge,jboolean enabled,jint mode,jint mix,jint fb,jint tone,jboolean low,jboolean mid,jboolean high,jboolean reset){
+extern "C" JNIEXPORT void JNICALL Java_com_example_rotaryisolator_LabSoundNative_render(JNIEnv* env,jobject,jlong handle,jshortArray input,jshortArray output,jint n,jfloatArray oldAge,jfloatArray newAge,jfloatArray blend,jfloatArray feedbackAge,jboolean enabled,jint mode,jint mix,jint fb,jint tone,jboolean low,jboolean mid,jboolean high,jboolean reset,jint division){
     auto* state=reinterpret_cast<Stereo*>(handle);
     if(!state||n<0||env->GetArrayLength(input)<2*n||env->GetArrayLength(output)<2*n||env->GetArrayLength(oldAge)<n||env->GetArrayLength(newAge)<n||env->GetArrayLength(blend)<n||env->GetArrayLength(feedbackAge)<n)return;
     jshort* in=env->GetShortArrayElements(input,nullptr);jshort* out=env->GetShortArrayElements(output,nullptr);
     jfloat* a=env->GetFloatArrayElements(oldAge,nullptr);jfloat* b=env->GetFloatArrayElements(newAge,nullptr);jfloat* c=env->GetFloatArrayElements(blend,nullptr);jfloat* d=env->GetFloatArrayElements(feedbackAge,nullptr);
     if(in&&out&&a&&b&&c&&d){
         if(reset)state->reset();
-        state->process(in,out,n,a,b,c,d,enabled,mode,mix,fb,tone,low,mid,high);
+        state->process(in,out,n,a,b,c,d,enabled,mode,mix,fb,tone,low,mid,high,division);
     }
     if(in)env->ReleaseShortArrayElements(input,in,JNI_ABORT);if(out)env->ReleaseShortArrayElements(output,out,0);
     if(a)env->ReleaseFloatArrayElements(oldAge,a,JNI_ABORT);if(b)env->ReleaseFloatArrayElements(newAge,b,JNI_ABORT);if(c)env->ReleaseFloatArrayElements(blend,c,JNI_ABORT);if(d)env->ReleaseFloatArrayElements(feedbackAge,d,JNI_ABORT);
