@@ -7,7 +7,7 @@ internal class StereoFxProcessor(private val sampleRate: Int, private val blockF
     // Legacy processors are retained only for explicitly selected A/B diagnostics.
     private val left by lazy { SchroederReverb(sampleRate, sendToneV10 = !restored1506Audio, historicalSelectableSend = historicalSelectableSend, historicalVoicing1174 = historicalVoicing1174, isolateHistoricalMemory = isolateHistoricalMemory, restored1506Audio = restored1506Audio) }
     private val right by lazy { SchroederReverb(sampleRate, sendToneV10 = !restored1506Audio, historicalSelectableSend = historicalSelectableSend, historicalVoicing1174 = historicalVoicing1174, isolateHistoricalMemory = isolateHistoricalMemory, restored1506Audio = restored1506Audio) }
-    private val nativeTiming=NativeFxTiming(sampleRate)
+    private val nativeTiming=NativeFxTiming(sampleRate, true)
     private val nativeReverbL by lazy { NativeReverbOnly(sampleRate) }
     private val nativeReverbR by lazy { NativeReverbOnly(sampleRate) }
     private val reset = AtomicBoolean(false)
@@ -1562,7 +1562,7 @@ internal object LabSoundNative {
 }
 
 // Native route: only established phase arithmetic; no PCM, filters or echo buffers.
-internal class NativeFxTiming(private val sampleRate: Int) {
+internal class NativeFxTiming(private val sampleRate: Int, private val eighthExperiment: Boolean = false) {
     private val capacity = sampleRate * 34
     private val beats = floatArrayOf(1f/16f,1f/8f,1f/4f,1f/2f,3f/4f,1f,2f,4f,8f,16f)
     private var smoothedFxPhaseOffsetSamples = 0f
@@ -1628,7 +1628,7 @@ internal class NativeFxTiming(private val sampleRate: Int) {
                 .toInt().coerceAtLeast(1)
         }
         val causalLongBeat = !delayManualMode && delayDivision >= 5
-        val stationaryEighth = !delayManualMode && delayDivision == 1
+        val stationaryEighth = eighthExperiment && !delayManualMode && delayDivision == 1
         val stationaryPhase = causalLongBeat || stationaryEighth
         val boundedPhaseMs = if (causalLongBeat) {
             fxPhaseOffsetMs.coerceIn(
@@ -1680,7 +1680,7 @@ internal class NativeFxTiming(private val sampleRate: Int) {
                 // Keep the old regenerated tail ONLY on the fading old tap.
                 // New feedback is generated solely from this division's history.
                 activeDelayMode = mode
-                fixedPhaseHandoff = stationaryPhase || activeDelayDivision >= 5 || activeDelayDivision == 1
+                fixedPhaseHandoff = stationaryPhase || activeDelayDivision >= 5 || (eighthExperiment && activeDelayDivision == 1)
                 if (fixedPhaseHandoff) {
                     previousHandoffPhaseSamples = smoothedFxPhaseOffsetSamples
                     smoothedFxPhaseOffsetSamples = targetFxPhaseOffsetSamples
