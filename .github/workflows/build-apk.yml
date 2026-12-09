@@ -42,7 +42,7 @@ jobs:
           import os
           import re
           build_number = os.environ.get("GITHUB_RUN_NUMBER", "DEV")
-          label = f"DESIGNER FREQUALIZER {build_number}"
+          label = f"FREQUALIZER S25 {build_number}"
           manifests = list(Path("extracted").rglob("AndroidManifest.xml"))
           if not manifests:
               raise SystemExit("AndroidManifest.xml not found")
@@ -79,6 +79,41 @@ jobs:
           cp RotaryIsolator/app/src/main/java/com/example/rotaryisolator/FxPhaseTrim.java extracted/RotaryIsolator/app/src/main/java/com/example/rotaryisolator/FxPhaseTrim.java
           mkdir -p extracted/RotaryIsolator/app/src/main/assets
           cp DESIGNER_DEFAULT_LAYOUT.json extracted/RotaryIsolator/app/src/main/assets/frequalizer-default-tablet-layout.json
+
+      - name: Apply S25 landscape-only tablet geometry
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          root = Path("extracted/RotaryIsolator/app/src/main")
+          src = root / "java/com/example/rotaryisolator"
+          p = src / "MainActivity.kt"
+          s = p.read_text()
+          for old,new in [
+              ("ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR","ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE"),
+              ("phonePortrait = min(windowWidthDp, windowHeightDp) < 600","phonePortrait = false"),
+              ("if (phonePortrait && wideLayout) min(windowWidthDp","if (wideLayout) min(windowWidthDp"),
+              ("val nextPhone=if(w>0 && h>0) min(w,h)<600 else phonePortrait","val nextPhone=false"),
+              ("val newPhone = min(view.width,view.height) / density < 600f","val newPhone = false"),
+              ("if(newPhone && newWide) min(","if(newWide) min(")
+          ]:
+              assert s.count(old)==1, old
+              s=s.replace(old,new)
+          p.write_text(s)
+          p=src / "UiLayoutProfiles.kt"
+          s=p.read_text()
+          assert s.count("val tablet = smallestScreenWidthDp >= 600")==1
+          p.write_text(s.replace("val tablet = smallestScreenWidthDp >= 600","val tablet = true"))
+          p=root / "AndroidManifest.xml"
+          s=p.read_text()
+          m=next(m for m in re.finditer(r'<activity\b[^>]*>',s) if "MainActivity" in m.group())
+          tag=m.group()
+          if 'android:screenOrientation=' in tag:
+              tag=re.sub(r'android:screenOrientation="[^"]*"', 'android:screenOrientation="sensorLandscape"',tag)
+          else:
+              tag=tag[:-1]+' android:screenOrientation="sensorLandscape">'
+          p.write_text(s[:m.start()]+tag+s[m.end():])
+          PY
 
       - name: Compile real LabSound kernels and validate native DSP
         run: bash native/labsound/build.sh "$PWD/extracted/RotaryIsolator/app/src/main"
@@ -138,12 +173,12 @@ jobs:
           is_kts = p.name.endswith(".kts")
           if is_kts:
               block = "    compileOptions {\n        sourceCompatibility = JavaVersion.VERSION_17\n        targetCompatibility = JavaVersion.VERSION_17\n    }\n"
-              app_id_line = '        applicationId = "com.example.rotaryisolator.layoutdraft"\n'
+              app_id_line = '        applicationId = "com.example.rotaryisolator.s25landscape"\n'
               s = re.sub(r'(?m)^\s*applicationIdSuffix\s*=.*\n', '', s)
               s = re.sub(r'(?m)^\s*applicationId\s*=.*\n', '', s)
           else:
               block = "    compileOptions {\n        sourceCompatibility JavaVersion.VERSION_17\n        targetCompatibility JavaVersion.VERSION_17\n    }\n"
-              app_id_line = '        applicationId "com.example.rotaryisolator.layoutdraft"\n'
+              app_id_line = '        applicationId "com.example.rotaryisolator.s25landscape"\n'
               s = re.sub(r'(?m)^\s*applicationIdSuffix\s+.*\n', '', s)
               s = re.sub(r'(?m)^\s*applicationId\s+.*\n', '', s)
           if "defaultConfig {" not in s:
@@ -154,7 +189,7 @@ jobs:
           if "sourceCompatibility" not in s:
               s = s.replace("android {", "android {\n" + block, 1)
           p.write_text(s)
-          print("Configured unique applicationId: com.example.rotaryisolator.layoutdraft")
+          print("Configured unique applicationId: com.example.rotaryisolator.s25landscape")
           PY
       # Gate the experimental APK on the corresponding-frame latency tests.
       - name: Verify phase fader layout identity
@@ -250,10 +285,10 @@ jobs:
         run: |
           SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           APK="extracted/RotaryIsolator/app/build/outputs/apk/debug/app-debug.apk"
-          "${SDK_ROOT}/build-tools/35.0.0/aapt" dump badging "$APK" | grep -F "package: name='com.example.rotaryisolator.layoutdraft'"
+          "${SDK_ROOT}/build-tools/35.0.0/aapt" dump badging "$APK" | grep -F "package: name='com.example.rotaryisolator.s25landscape'"
           sha256sum "$APK"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: DESIGNER-FREQUALIZER-build${{ github.run_number }}
+          name: FREQUALIZER-S25-landscape-build${{ github.run_number }}
           path: extracted/RotaryIsolator/app/build/outputs/apk/debug/app-debug.apk
