@@ -141,8 +141,9 @@ class Channel {
     const float rate;
     lab::AudioContext ctx;
     lab::ContextRenderLock lock;
-    lab::DelayDSPKernel oldTap,newTap,feedbackTap,regenOldTap,regenNewTap,regenFeedbackTap;
-    int historyFrames=0;
+    lab::DelayDSPKernel oldTap,newTap,feedbackTap,regenOldTap,regenNewTap,regenFeedbackTap,outgoingTap;
+    int historyFrames=0, outgoingFrames=0, outgoingValid=0;
+    float outgoingAge=0.f;
     bool wasActive=false;
     float historyFade=0.f;
     FeedbackHandoff feedbackHandoff;
@@ -158,7 +159,7 @@ class Channel {
         float y=0;kernel.process(lock,&x,&y,1);return y;
     }
 public:
-    explicit Channel(float sr):rate(sr),ctx(sr),lock(&ctx),oldTap(34.0,sr),newTap(34.0,sr),feedbackTap(34.0,sr),regenOldTap(34.0,sr),regenNewTap(34.0,sr),regenFeedbackTap(34.0,sr),feedbackHandoff(sr){
+    explicit Channel(float sr):rate(sr),ctx(sr),lock(&ctx),oldTap(34.0,sr),newTap(34.0,sr),feedbackTap(34.0,sr),regenOldTap(34.0,sr),regenNewTap(34.0,sr),regenFeedbackTap(34.0,sr),outgoingTap(34.0,sr),feedbackHandoff(sr){
         alpha=1-std::exp(-1.f/(sr*.015f));bandAlpha=1-std::exp(-1.f/(sr*.006f));fadeLength=std::max(1,int(sr*.008f));
         peakRelease=std::exp(-1.f/(sr*.04f));
         lowBand.setLowpassParams(250.0/(sr*.5),0);
@@ -168,7 +169,8 @@ public:
         toneLow.setLowShelfParams(1000.0/(sr*.5),0);toneHigh.setHighShelfParams(3500.0/(sr*.5),0);
     }
     void clear(){
-        oldTap.reset();newTap.reset();feedbackTap.reset();regenOldTap.reset();regenNewTap.reset();regenFeedbackTap.reset();feedbackHandoff.clear();
+        oldTap.reset();newTap.reset();feedbackTap.reset();regenOldTap.reset();regenNewTap.reset();regenFeedbackTap.reset();outgoingTap.reset();feedbackHandoff.clear();
+        outgoingFrames=outgoingValid=0;outgoingAge=0.f;
         historyFrames=0;wasActive=false;historyFade=0.f;
         lowBand.reset();upperBand.reset();highBand.reset();dubFilter.reset();toneLow.reset();toneHigh.reset();
         previous=wet=regen=modeDub=toneDb=sendPeak=feedbackPeak=0;l=m=h=1;tail=coeffFrames=0;started=false;
@@ -199,7 +201,15 @@ public:
         const float send=bass*l+middle*m+treble*h+upperWeight*(upper-(x-bass));
         const float filtered=tick(dubFilter,previous);
         const float feedback=previous+(filtered-previous)*modeDub;
+        const float priorAge=feedbackHandoff.tapAge();
         feedbackHandoff.update(std::max(1.f,feedbackAge-1.f),mode);
+        const float currentAge=feedbackHandoff.tapAge();
+        // Handoff changes the loop read at zero gain. Retire the old epoch,
+        // keeping its already-written tail audible at its original delay.
+        if(active && wasActive && priorAge>0.f && std::abs(currentAge-priorAge)>rate*.001f){
+            outgoingAge=priorAge+1.f;outgoingFrames=0;outgoingValid=historyFrames;
+            historyFrames=0;sendPeak=feedbackPeak=0.f;
+        }
         // Peak envelopes constrain only recirculation when it would overload.
         // Leave the first repeat, linear low-level tails and delay timing untouched.
         const float direct=.48f*send;
@@ -215,7 +225,7 @@ public:
         const float available=std::max(0.f,.85f-sendPeak);
         const float safeGain=std::min(requestedGain,available/std::max(1e-6f,feedbackPeak));
         const float injection=(enabled&&!tail)?direct:0.f;
-        if(active&&!wasActive){historyFrames=0;historyFade=0.f;}
+        if(active&&!wasActive){historyFrames=0;historyFade=0.f;outgoingValid=0;}
         wasActive=active;
         if(active)historyFrames=std::min(historyFrames+1,int(34.f*rate));
         historyFade=active?1.f:std::max(0.f,historyFade-1.f/fadeLength);
@@ -232,7 +242,19 @@ public:
         const float a=da+ra*valid(oldAge)*historyFade;
         const float b=db+rb*valid(newAge)*historyFade;
         previous=tap(feedbackTap,injection,feedbackHandoff.tapAge())+(active?rf*valid(feedbackHandoff.tapAge()):0.f);
-        const float delayed=a+(b-a)*clamp(blend,0,1);
+        // Read retired history at fixed age, never feed it into the new loop.
+        const float retired=tap(outgoingTap,regenerated,std::max(1.f,outgoingAge));
+        float retiredWet=0.f;
+        if(outgoingValid>0 && active){
+            const float remaining=outgoingAge-float(outgoingFrames);
+            if(remaining>0.f && remaining<=outgoingValid){
+                const float edge=clamp(remaining/float(fadeLength),0.f,1.f);
+                const float start=clamp(float(outgoingFrames+1)/fadeLength,0.f,1.f);
+                retiredWet=retired*edge*start;
+            }
+            if(++outgoingFrames>=std::ceil(outgoingAge))outgoingValid=0;
+        }
+        const float delayed=a+(b-a)*clamp(blend,0,1)+retiredWet;
         toneDb+=(tone-toneDb)*alpha;
         if((coeffFrames++ & 31)==0){
             toneLow.setLowShelfParams(1500.0/(rate*.5),-24.f*std::max(0.f,toneDb));
