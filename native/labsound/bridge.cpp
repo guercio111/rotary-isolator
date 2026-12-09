@@ -141,7 +141,10 @@ class Channel {
     const float rate;
     lab::AudioContext ctx;
     lab::ContextRenderLock lock;
-    lab::DelayDSPKernel oldTap,newTap,feedbackTap;
+    lab::DelayDSPKernel oldTap,newTap,feedbackTap,regenOldTap,regenNewTap,regenFeedbackTap;
+    int historyFrames=0;
+    bool wasActive=false;
+    float historyFade=0.f;
     FeedbackHandoff feedbackHandoff;
     lab::Biquad lowBand,upperBand,highBand,dubFilter,toneLow,toneHigh;
     float previous=0,wet=0,regen=0,modeDub=0,l=1,m=1,h=1,toneDb=0;
@@ -155,7 +158,7 @@ class Channel {
         float y=0;kernel.process(lock,&x,&y,1);return y;
     }
 public:
-    explicit Channel(float sr):rate(sr),ctx(sr),lock(&ctx),oldTap(34.0,sr),newTap(34.0,sr),feedbackTap(34.0,sr),feedbackHandoff(sr){
+    explicit Channel(float sr):rate(sr),ctx(sr),lock(&ctx),oldTap(34.0,sr),newTap(34.0,sr),feedbackTap(34.0,sr),regenOldTap(34.0,sr),regenNewTap(34.0,sr),regenFeedbackTap(34.0,sr),feedbackHandoff(sr){
         alpha=1-std::exp(-1.f/(sr*.015f));bandAlpha=1-std::exp(-1.f/(sr*.006f));fadeLength=std::max(1,int(sr*.008f));
         peakRelease=std::exp(-1.f/(sr*.04f));
         lowBand.setLowpassParams(250.0/(sr*.5),0);
@@ -165,7 +168,8 @@ public:
         toneLow.setLowShelfParams(1000.0/(sr*.5),0);toneHigh.setHighShelfParams(3500.0/(sr*.5),0);
     }
     void clear(){
-        oldTap.reset();newTap.reset();feedbackTap.reset();feedbackHandoff.clear();
+        oldTap.reset();newTap.reset();feedbackTap.reset();regenOldTap.reset();regenNewTap.reset();regenFeedbackTap.reset();feedbackHandoff.clear();
+        historyFrames=0;wasActive=false;historyFade=0.f;
         lowBand.reset();upperBand.reset();highBand.reset();dubFilter.reset();toneLow.reset();toneHigh.reset();
         previous=wet=regen=modeDub=toneDb=sendPeak=feedbackPeak=0;l=m=h=1;tail=coeffFrames=0;started=false;
     }
@@ -210,13 +214,24 @@ public:
         const float requestedGain=regen*feedbackHandoff.gain();
         const float available=std::max(0.f,.85f-sendPeak);
         const float safeGain=std::min(requestedGain,available/std::max(1e-6f,feedbackPeak));
-        const float injection=(enabled&&!tail)?(direct+(active?safeGain*feedback:0.f)):0.f;
+        const float injection=(enabled&&!tail)?direct:0.f;
+        if(active&&!wasActive){historyFrames=0;historyFade=0.f;}
+        wasActive=active;
+        if(active)historyFrames=std::min(historyFrames+1,int(34.f*rate));
+        historyFade=active?1.f:std::max(0.f,historyFade-1.f/fadeLength);
+        const float regenerated=(enabled&&!tail&&active)?safeGain*feedback:0.f;
+        // Epoch gate: stale ring samples cannot re-enter after LEVEL reopens.
+        // No allocation or large buffer clear on the audio thread at LEVEL changes.
+        auto valid=[&](float age){return historyFrames>=std::ceil(age)+1.f?1.f:0.f;};
 #ifdef LABSOUND_HOST_TEST
         diagRequested=requestedGain;diagSafe=safeGain;diagHandoff=feedbackHandoff.gain();
 #endif
-        const float a=tap(oldTap,injection,oldAge);
-        const float b=tap(newTap,injection,newAge);
-        previous=tap(feedbackTap,injection,feedbackHandoff.tapAge());
+        const float da=tap(oldTap,injection,oldAge), db=tap(newTap,injection,newAge);
+        const float ra=tap(regenOldTap,regenerated,oldAge), rb=tap(regenNewTap,regenerated,newAge);
+        const float rf=tap(regenFeedbackTap,regenerated,feedbackHandoff.tapAge());
+        const float a=da+ra*valid(oldAge)*historyFade;
+        const float b=db+rb*valid(newAge)*historyFade;
+        previous=tap(feedbackTap,injection,feedbackHandoff.tapAge())+(active?rf*valid(feedbackHandoff.tapAge()):0.f);
         const float delayed=a+(b-a)*clamp(blend,0,1);
         toneDb+=(tone-toneDb)*alpha;
         if((coeffFrames++ & 31)==0){
@@ -521,6 +536,7 @@ int main(){
             residual+=double(d)*d;reference+=double(b)*b;
             peak=std::max(peak,std::abs(d));
         }
+        assert(std::sqrt(residual/period)<.002); // stale regenerated history must not dominate reopened direct signal
         std::cout<<"REOPEN_HISTORY beat="<<beat<<" mode="<<mode<<" residual_rms="<<std::sqrt(residual/period)<<" reference_rms="<<std::sqrt(reference/period)<<" residual_peak="<<peak<<std::endl;
     }
     // Quiet tails retain the full requested gain, without dynamic reduction.
