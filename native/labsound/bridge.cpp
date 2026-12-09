@@ -115,7 +115,7 @@ public:
             // 1600 clean baseline, mono send and a single LabSound delay loop.
             // Dry playback is external; existing reverb return remains untouched.
             const float mono=(float(in[2*i])+float(in[2*i+1]))/65536.f;
-            const float a=left.process(mono,oldAge[i],newAge[i],blend[i],feedbackAge[i],enabled,mode,m,fb,t,lo,mi,hi);
+            const float a=1.10f*left.process(mono,oldAge[i],newAge[i],blend[i],feedbackAge[i],enabled,mode,m,fb,t,lo,mi,hi);
             const float b=a;
             // Diagnostic: invert only the delay WET return. Reverb, loop and clock unchanged.
             out[2*i]=int16_t(clamp(out[2*i]/32768.f-a,-.90f,.90f)*32767.f);
