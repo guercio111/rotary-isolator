@@ -101,6 +101,41 @@ public final class FxPhaseTrimTest {
             for(int pos=0;pos<=FxPhaseTrim.RAIL_MAX;pos+=100)
                 check(FxPhaseTrim.railProgress(FxPhaseTrim.railPositionMs(pos,auto),auto)==pos,"rail roundtrip");
         }
+        // Default must remain aligned to measured latency modulo the selected cycle.
+        // Flip is a reversible independent half-cycle playback offset, not a BPM trim.
+        for(int bpm:bpms) for(double auto:new double[]{0,-15.625,-78.25,-320,-1250}) {
+            double[] p=periods(bpm);
+            for(int source=0;source<10;source++) {
+                FxPhaseTrim f=new FxPhaseTrim();
+                double[] before=new double[10];
+                for(int target=0;target<10;target++) {
+                    before[target]=f.playbackOffsetMs(target,false,auto,p[target]);
+                    close(FxPhaseTrim.wrap(-auto+before[target],p[target]),0,"default latency aligned modulo cycle");
+                    check(!f.isFlipped(target),"default no flip");
+                }
+                f.toggleFlip(source);
+                check(f.isFlipped(source),"flip active");
+                for(int target=0;target<10;target++) {
+                    double now=f.playbackOffsetMs(target,false,auto,p[target]);
+                    if(target==source)
+                        close(Math.abs(FxPhaseTrim.wrap(now-before[target],p[target])),p[target]*.5,"half-cycle correction");
+                    else close(now,before[target],"other divisions exact");
+                }
+                close(f.playbackOffsetMs(source,true,auto,231),FxPhaseTrim.wrap(auto,231),"manual untouched");
+                close(f.commonMs(),0,"common trim untouched");
+                f.toggleHold(source);
+                check(f.isFlipped(source),"HOLD independent");
+                f.toggleFlip(source);
+                close(f.playbackOffsetMs(source,false,auto,p[source]),before[source],"second click restores exactly");
+                f.toggleFlip(source);
+                f.clearFlip(source);
+                close(f.playbackOffsetMs(source,false,auto,p[source]),before[source],"ALIGN clears selected flip");
+                f.toggleFlip(source);
+                f.reset();
+                for(int target=0;target<10;target++)check(!f.isFlipped(target),"RST clears all flips");
+            }
+        }
+        System.out.println("PASS: independent phase flip, reversible, default latency alignment and unchanged other divisions");
         System.out.println("PASS: "+checks+" checks (absolute rail, all division pairs, TIME, HOLD, RST, rail edges, fixed marker)");
     }
 }
