@@ -39,6 +39,34 @@ fun main(){
         check(timing.phaseMs()==ref.getFxPhaseDelayMs())
     }
     println("PASS: standalone native timing matches original scheduler sample for sample, all divisions and manual phase")
+    // Compare the actual production option against unchanged 1672: audible
+    // taps, phase, crossfade and every non-sixteenth feedback tap must match.
+    for(rate in listOf(44100,48000)) for(bpm in listOf(90f,120f,135f,180f)) for(mode in 0..2) {
+        val fixed=NativeFxTiming(rate,sixteenthPeriodOnly=true)
+        val base=NativeFxTiming(rate)
+        val a=RawTapTrace(B);val b=RawTapTrace(B)
+        for(div in listOf(1,0,1,0,2,0,3,4,5,6,7,8,9,0,1,0)) {
+            for(offset in listOf(-11f,0f,11f,35f,-35f)) for(k in 0 until 6) {
+                val n=if(k%2==0)317 else B
+                val manual=k==5
+                val phase=if(k%2==0) -3f else 2f
+                val reset=k==0 && offset==0f
+                fixed.render(a,n,bpm,div,manual,231f,mode,offset,phase,reset)
+                base.render(b,n,bpm,div,manual,231f,mode,offset,phase,reset)
+                val period=rate*(60000f/bpm/16f)/1000f
+                for(i in 0 until n) {
+                    check(a.old[i]==b.old[i] && a.next[i]==b.next[i] &&
+                        a.blend[i]==b.blend[i] && a.feedbackOld[i]==b.feedbackOld[i]) {"audible timing regression"}
+                    if(div!=0 || manual)check(a.feedbackNext[i]==b.feedbackNext[i]) {"non-1/16 feedback regression"}
+                    else check(a.feedbackNext[i]==b.feedbackNext[i] || abs(a.feedbackNext[i]-period)<.02f)
+                }
+                check(fixed.phaseMs()==base.phaseMs())
+                if(div==0 && !manual && k==4)for(i in 0 until n)check(abs(a.feedbackNext[i]-period)<.02f)
+            }
+        }
+    }
+    println("PASS: 1/16 exact repeat period, original audible phase, manual mode and other nine divisions unchanged across 24 sequences")
+
     val rv=NativeReverbOnly(RATE)
     val rvRef=Historical1404Audio(RATE).apply{reverbOnly=true}
     val signal=ShortArray(B)
