@@ -10,6 +10,12 @@ public final class FxPhaseTrim {
     private double commonMs;
     private final double[] heldMs = new double[10];
     private final boolean[] held = new boolean[10];
+    // Session-local emergency phase correction, independent of HOLD and common trim.
+    private final boolean[] flipped = new boolean[10];
+
+    public synchronized boolean isFlipped(int index) { return flipped[index]; }
+    public synchronized void toggleFlip(int index) { flipped[index] = !flipped[index]; }
+    public synchronized void clearFlip(int index) { flipped[index] = false; }
 
     public static double wrap(double ms, double period) {
         if (!Double.isFinite(ms) || !Double.isFinite(period) || period <= 0) return 0;
@@ -39,6 +45,7 @@ public final class FxPhaseTrim {
     public synchronized double playbackOffsetMs(int index, boolean manual, double autoMs, double period) {
         double absolute = autoMs + trim(index, manual);
         if (!Double.isFinite(absolute) || !Double.isFinite(period) || period <= 0) return 0;
+        if (!manual && flipped[index]) absolute += period * 0.5;
         if (manual || index < 5) return wrap(absolute, period);
         final double minimumTapMs = 1.0;
         double tap = period + absolute;
@@ -119,5 +126,6 @@ public final class FxPhaseTrim {
         commonMs = 0;
         java.util.Arrays.fill(heldMs, 0);
         java.util.Arrays.fill(held, false);
+        java.util.Arrays.fill(flipped, false);
     }
 }
