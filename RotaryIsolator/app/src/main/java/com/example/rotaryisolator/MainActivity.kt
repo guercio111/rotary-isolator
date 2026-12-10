@@ -2057,7 +2057,7 @@ class MainActivity : Activity() {
             textSize = 8f
             setTypeface(typeface, Typeface.BOLD)
             gravity = Gravity.CENTER
-            contentDescription = "Correggi fase di mezzo ciclo della divisione selezionata"
+            // Keep the original SKIP path identity for saved Designer geometry.
             paintClockButton(this, false)
             setOnClickListener {
                 if (!delayManualMode) {
