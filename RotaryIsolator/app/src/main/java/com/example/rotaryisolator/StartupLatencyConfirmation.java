@@ -21,6 +21,41 @@ public final class StartupLatencyConfirmation {
         done = false;
     }
 
+    /**
+     * Runtime transport tracking. Keep the existing manual trim and phase flip
+     * independent: return only a bounded change to the measured latency.
+     * Seven independent readings on a stable plateau are required; never chase
+     * timestamp jitter, gaps or isolated outliers.
+     */
+    public static final class Tracking {
+        private final double[] readings = new double[7];
+        private final double[] ordered = new double[7];
+        private int count;
+        private long first = -1, last = -1;
+        public void reset() { count = 0; first = last = -1; }
+        public double observe(double raw, long nowMs, double appliedMs) {
+            if (!Double.isFinite(appliedMs)) { reset(); return Double.NaN; }
+            if (!Double.isFinite(raw) || raw < 0 || raw > 2000) {
+                reset(); return Double.NaN;
+            }
+            if (last >= 0 && nowMs - last < 150) return Double.NaN;
+            if (last >= 0 && nowMs - last > 700) reset();
+            if (count == 0) first = nowMs;
+            last = nowMs;
+            readings[count++] = raw;
+            if (count < readings.length) return Double.NaN;
+            System.arraycopy(readings, 0, ordered, 0, readings.length);
+            Arrays.sort(ordered);
+            boolean stable = nowMs - first >= 1000 && ordered[6]-ordered[0] <= 1.5;
+            double error = ordered[3] - appliedMs;
+            reset();
+            if (!stable || Math.abs(error) < 0.75) return Double.NaN;
+            // Small corrections avoid a sudden read-pointer movement. A larger
+            // confirmed displacement converges over successive independent windows.
+            return appliedMs + Math.max(-2.0, Math.min(2.0, error));
+        }
+    }
+
     /** Return a replacement estimate once, or NaN if no change is warranted. */
     public double observe(double raw, long nowMs, boolean ready,
                           boolean owned, double earlyEstimate) {
