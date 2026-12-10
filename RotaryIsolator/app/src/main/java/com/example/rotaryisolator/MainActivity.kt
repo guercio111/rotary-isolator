@@ -160,6 +160,7 @@ class MainActivity : Activity() {
         }
     }
     private var repaintDivisionButtons: (() -> Unit)? = null
+    private var repaintPhaseFlip: (() -> Unit)? = null
     // Real capture-to-playback latency, measured from AudioRecord/AudioTrack monotonic timestamps.
     @Volatile private var fxOutputLatencyMs = Float.NaN
     // One-shot startup alignment, applied after the first valid output-latency timestamp.
@@ -221,6 +222,7 @@ class MainActivity : Activity() {
         }
     }
     private fun refreshFxPhaseUi() {
+        repaintPhaseFlip?.invoke()
         val error = currentFxPhaseMarkerMs()
         fxPhaseCaption?.text = if (error.isFinite()) {
             String.format(java.util.Locale.US, "MASTER VERDE  •  FX GIALLO  •  MISURA %+.0f ms", error)
@@ -1997,6 +1999,7 @@ class MainActivity : Activity() {
                 fxPhaseCaption?.text = "ATTENDI MISURA FASE"
                 return
             }
+            if (!delayManualMode) fxPhaseTrim.clearFlip(delayDivision.coerceIn(0, 9))
             setCurrentFxPhaseOffsetMs(target)
             syncFxPhaseSeekToMeasuredPhase()
 
@@ -2050,34 +2053,28 @@ class MainActivity : Activity() {
             setOnClickListener { phaseNudge(1f) }
         }
         val skipBeatButton = TextView(this).apply {
-            text = "SKIP"
+            text = "PHASE 180°"
             textSize = 8f
             setTypeface(typeface, Typeface.BOLD)
             gravity = Gravity.CENTER
+            contentDescription = "Correggi fase di mezzo ciclo della divisione selezionata"
             paintClockButton(this, false)
             setOnClickListener {
-                val now = android.os.SystemClock.elapsedRealtime()
-                // SKIP reacquires the musical downbeat without shifting the FX
-                // trim by half a cycle or flushing the live echo feedback buffer.
-                val acquired = validatedBeatEngine.sync(now)
-                val phase = validatedBeatEngine.getPhaseMs()
-                val period = validatedBeatEngine.getPeriodMs()
-                if (acquired && phase > 0L && period > 0.0) {
-                    autoPhaseSynced = true
-                    autoBpmNextBeatMs = phase + period.toLong()
-                    bpmLastBeatIndex = Long.MIN_VALUE
-                    fxBpmLastBeatIndex = Long.MIN_VALUE
-
-                    syncFxPhaseSeekToMeasuredPhase()
+                if (!delayManualMode) {
+                    claimFxStartupPhase()
+                    fxPhaseTrim.toggleFlip(delayDivision.coerceIn(0, 9))
                     refreshFxPhaseUi()
                     scheduleUpdate()
-                    paintClockButton(this, true)
-                    postDelayed({ paintClockButton(this, false) }, 250L)
-                } else {
-                    bpmReadout?.text = "ATTENDI BPM STABILE"
                 }
             }
         }
+        repaintPhaseFlip = {
+            val active = !delayManualMode && fxPhaseTrim.isFlipped(delayDivision.coerceIn(0, 9))
+            paintClockButton(skipBeatButton, active)
+            skipBeatButton.isEnabled = !delayManualMode
+            skipBeatButton.alpha = if (delayManualMode) 0.38f else 1f
+        }
+        repaintPhaseFlip?.invoke()
         val resetButton = TextView(this).apply {
             text = "RST"
             textSize = 8f
