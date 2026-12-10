@@ -7,7 +7,7 @@ internal class StereoFxProcessor(private val sampleRate: Int, private val blockF
     // Legacy processors are retained only for explicitly selected A/B diagnostics.
     private val left by lazy { SchroederReverb(sampleRate, sendToneV10 = !restored1506Audio, historicalSelectableSend = historicalSelectableSend, historicalVoicing1174 = historicalVoicing1174, isolateHistoricalMemory = isolateHistoricalMemory, restored1506Audio = restored1506Audio) }
     private val right by lazy { SchroederReverb(sampleRate, sendToneV10 = !restored1506Audio, historicalSelectableSend = historicalSelectableSend, historicalVoicing1174 = historicalVoicing1174, isolateHistoricalMemory = isolateHistoricalMemory, restored1506Audio = restored1506Audio) }
-    private val nativeTiming=NativeFxTiming(sampleRate)
+    private val nativeTiming=NativeFxTiming(sampleRate, sixteenthPeriodOnly = true)
     private val nativeReverbL by lazy { NativeReverbOnly(sampleRate) }
     private val nativeReverbR by lazy { NativeReverbOnly(sampleRate) }
     private val reset = AtomicBoolean(false)
@@ -1562,7 +1562,7 @@ internal object LabSoundNative {
 }
 
 // Native route: only established phase arithmetic; no PCM, filters or echo buffers.
-internal class NativeFxTiming(private val sampleRate: Int) {
+internal class NativeFxTiming(private val sampleRate: Int, private val sixteenthPeriodOnly: Boolean = false) {
     private val capacity = sampleRate * 34
     private val beats = floatArrayOf(1f/16f,1f/8f,1f/4f,1f/2f,3f/4f,1f,2f,4f,8f,16f)
     private var smoothedFxPhaseOffsetSamples = 0f
@@ -1738,7 +1738,9 @@ internal class NativeFxTiming(private val sampleRate: Int) {
             trace.next[i]=(delayTransitionToSamples+phaseOffsetSamples).coerceIn(1f,(capacity-2).toFloat())
             trace.blend[i]=transitionBlend
             trace.feedbackOld[i]=delayTransitionFromSamples
-            trace.feedbackNext[i]=delayTransitionToSamples
+            // 1/16: compensate latency on the audible tap only, never on every repeat.
+            // All other divisions and the audible handoff remain identical to 1672.
+            trace.feedbackNext[i]=if(sixteenthPeriodOnly && !delayManualMode && activeDelayDivision==0 && delayDivision==0) sampleRate * (beatPeriodMs * beatFraction) / 1000f else delayTransitionToSamples
             if(delayTransitionPosition<delayTransitionLength)delayTransitionPosition++
             else{
                 delayTransitionFromSamples=delayTransitionToSamples
