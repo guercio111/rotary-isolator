@@ -195,6 +195,7 @@ public:
     void reset(){if(started && !tail)tail=fadeLength;}
 #ifdef LABSOUND_HOST_TEST
     float diagRequested=0.f,diagSafe=0.f,diagHandoff=1.f;
+    bool diagRetiring=false;
 #endif
     float process(float x,float oldAge,float newAge,float blend,float feedbackAge,bool enabled,int mode,float mix,float fb,float tone,bool lo,bool mi,bool hi,int division=-1){
         // Keep the direct delay line primed at zero LEVEL for immediate
@@ -254,7 +255,7 @@ public:
         // No allocation or large buffer clear on the audio thread at LEVEL changes.
         auto valid=[&](float age){return historyFrames>=std::ceil(age)+1.f?1.f:0.f;};
 #ifdef LABSOUND_HOST_TEST
-        diagRequested=requestedGain;diagSafe=safeGain;diagHandoff=feedbackHandoff.gain();
+        diagRequested=requestedGain;diagSafe=safeGain;diagHandoff=feedbackHandoff.gain();diagRetiring=retiring;
 #endif
         const float da=tap(oldTap,injection,oldAge), db=tap(newTap,injection,newAge);
         const float ra=tap(regenOldTap,regenerated,oldAge), rb=tap(regenNewTap,regenerated,newAge);
@@ -401,6 +402,29 @@ int main(){
             assert(handoff.gain()==1 && handoff.tapAge()==a);
         }
         std::cout<<"FEEDBACK_HANDOFF transitions="<<changes<<" settled=1 clock_jitter_gain=1"<<std::endl;
+    }
+    // Exercise the real Channel through fast live beat/effect switches.
+    // The WET sample at a retirement boundary is continuous even with
+    // populated feedback history. The existing impulse/control tests below
+    // separately protect first-repeat timing and settled feedback strength.
+    for(int sr:{44100,48000}) for(bool highOnly:{false,true}){
+        Channel c(sr);
+        const int periods[]={sr/32,sr/16,sr/8,sr/4,sr/2};
+        float previous=0.f,maxBoundary=0.f;int boundaries=0;
+        for(int i=0;i<sr*5;++i){
+            const int div=(i/(sr/10))%5,mode=(i/(sr/7))%3;
+            const float x=.12f*std::sin(6.283185307179586*731*i/sr)+.08f*std::sin(6.283185307179586*3200*i/sr);
+            const float y=c.process(x,periods[div],periods[div],1,periods[div],true,mode,1,1,0,false,!highOnly,true,div);
+            assert(std::isfinite(y));
+            if(c.diagRetiring){
+                ++boundaries;
+                maxBoundary=std::max(maxBoundary,std::abs(y-previous));
+                assert(std::abs(y-previous)<1e-6f);
+            }
+            previous=y;
+        }
+        assert(boundaries>20);
+        std::cout<<"WET_TRANSITION rate="<<sr<<" high_only="<<highOnly<<" retirements="<<boundaries<<" max_boundary_step="<<maxBoundary<<std::endl;
     }
     // Mono routing: exact duplicate WET even with unequal stereo source.
     {
