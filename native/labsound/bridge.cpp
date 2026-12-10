@@ -154,6 +154,7 @@ public:
 // Real upstream kernels: separate audible reads and an unshifted feedback read.
 class Channel {
     const float rate;
+    const bool retainRetiredWet;
     lab::AudioContext ctx;
     lab::ContextRenderLock lock;
     lab::DelayDSPKernel oldTap,newTap,feedbackTap,regenOldTap,regenNewTap,regenFeedbackTap,outgoingTap;
@@ -176,7 +177,7 @@ class Channel {
         float y=0;kernel.process(lock,&x,&y,1);return y;
     }
 public:
-    explicit Channel(float sr):rate(sr),ctx(sr),lock(&ctx),oldTap(34.0,sr),newTap(34.0,sr),feedbackTap(34.0,sr),regenOldTap(34.0,sr),regenNewTap(34.0,sr),regenFeedbackTap(34.0,sr),outgoingTap(34.0,sr),feedbackHandoff(sr),wetDeclick(sr){
+    explicit Channel(float sr,bool retainRetiredWetForAB=false):rate(sr),retainRetiredWet(retainRetiredWetForAB),ctx(sr),lock(&ctx),oldTap(34.0,sr),newTap(34.0,sr),feedbackTap(34.0,sr),regenOldTap(34.0,sr),regenNewTap(34.0,sr),regenFeedbackTap(34.0,sr),outgoingTap(34.0,sr),feedbackHandoff(sr),wetDeclick(sr){
         alpha=1-std::exp(-1.f/(sr*.015f));bandAlpha=1-std::exp(-1.f/(sr*.006f));fadeLength=std::max(1,int(sr*.008f));
         peakRelease=std::exp(-1.f/(sr*.04f));
         lowBand.setLowpassParams(250.0/(sr*.5),0);
@@ -281,7 +282,10 @@ public:
             }
             if(++outgoingFrames>=std::ceil(outgoingAge))outgoingValid=0;
         }
-        const float delayed=a+(b-a)*clamp(blend,0,1)+retiredWet;
+        // A/B: keep the original two audible taps and the 1692 de-click.
+        // Do not sum a third, potentially phase-correlated retired return.
+        // The retired return is available only in the host A/B reference.
+        const float delayed=a+(b-a)*clamp(blend,0,1)+(retainRetiredWet?retiredWet:0.f);
         toneDb+=(tone-toneDb)*alpha;
         if((coeffFrames++ & 31)==0){
             toneLow.setLowShelfParams(1500.0/(rate*.5),-24.f*std::max(0.f,toneDb));
@@ -425,6 +429,31 @@ int main(){
         }
         assert(boundaries>20);
         std::cout<<"WET_TRANSITION rate="<<sr<<" high_only="<<highOnly<<" retirements="<<boundaries<<" max_boundary_step="<<maxBoundary<<std::endl;
+    }
+    // A/B against 1692 on identical input and controls. Removing the extra
+    // audible retired return must change only the transition, not settled DSP.
+    for(int sr:{44100,48000}) for(bool highOnly:{false,true}){
+        Channel clean(sr),reference(sr,true);
+        const int ages[]={sr/32,sr/16,sr/8,sr/4};
+        double transitionDifference=0.0,settledDifference=0.0;
+        int previousDiv=0,lastSwitch=0;
+        for(int i=0;i<sr*5;++i){
+            const int div=i<sr?0:i<sr*3?((i-sr)/(sr/8)+1)%4:2;
+            if(div!=previousDiv)lastSwitch=i;
+            const float blend=std::min(1.f,float(i-lastSwitch)/std::max(1,sr/500));
+            const float x=.12f*std::sin(6.283185307179586*731*i/sr)+.08f*std::sin(6.283185307179586*3200*i/sr);
+            const float y=clean.process(x,ages[previousDiv],ages[div],blend,ages[div],true,1,1,1,0,false,!highOnly,true,div);
+            const float z=reference.process(x,ages[previousDiv],ages[div],blend,ages[div],true,1,1,1,0,false,!highOnly,true,div);
+            assert(std::isfinite(y)&&std::isfinite(z));
+            assert(clean.diagRequested==reference.diagRequested && clean.diagSafe==reference.diagSafe);
+            if(i<sr)assert(y==z);
+            if(i>=sr && i<sr*4)transitionDifference+=std::abs(y-z);
+            if(i>=sr*4)settledDifference+=std::abs(y-z);
+            previousDiv=div;
+        }
+        assert(transitionDifference>1e-4);
+        assert(settledDifference<1e-3);
+        std::cout<<"TWO_TAP_AB rate="<<sr<<" high_only="<<highOnly<<" transition_difference="<<transitionDifference<<" settled_difference="<<settledDifference<<std::endl;
     }
     // Mono routing: exact duplicate WET even with unequal stereo source.
     {
