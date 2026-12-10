@@ -136,6 +136,21 @@ public:
     float tapAge()const{return age;}
     float gain()const{return level*level*(3.f-2.f*level);}
 };
+// Short output-only continuity bridge for an abrupt history retirement.
+// This never enters the feedback loop or moves a delay tap.
+class WetDeclick {
+    float previous=0.f, correction=0.f;
+    int remaining=0;
+    const int length;
+public:
+    explicit WetDeclick(float rate):length(std::max(1,int(rate*.002f))){}
+    void clear(){previous=correction=0.f;remaining=0;}
+    float process(float x,bool boundary){
+        if(boundary){correction=previous-x;remaining=length;}
+        if(remaining>0){const float t=float(remaining--)/length;x+=correction*t*t*(3.f-2.f*t);}
+        previous=x;return x;
+    }
+};
 // Real upstream kernels: separate audible reads and an unshifted feedback read.
 class Channel {
     const float rate;
@@ -148,6 +163,7 @@ class Channel {
     int historyDivision=-1; bool divisionPending=false;
     float historyFade=0.f;
     FeedbackHandoff feedbackHandoff;
+    WetDeclick wetDeclick;
     lab::Biquad lowBand,upperBand,highBand,dubFilter,toneLow,toneHigh;
     float previous=0,wet=0,regen=0,modeDub=0,l=1,m=1,h=1,toneDb=0;
     float alpha,bandAlpha,peakRelease;
@@ -160,7 +176,7 @@ class Channel {
         float y=0;kernel.process(lock,&x,&y,1);return y;
     }
 public:
-    explicit Channel(float sr):rate(sr),ctx(sr),lock(&ctx),oldTap(34.0,sr),newTap(34.0,sr),feedbackTap(34.0,sr),regenOldTap(34.0,sr),regenNewTap(34.0,sr),regenFeedbackTap(34.0,sr),outgoingTap(34.0,sr),feedbackHandoff(sr){
+    explicit Channel(float sr):rate(sr),ctx(sr),lock(&ctx),oldTap(34.0,sr),newTap(34.0,sr),feedbackTap(34.0,sr),regenOldTap(34.0,sr),regenNewTap(34.0,sr),regenFeedbackTap(34.0,sr),outgoingTap(34.0,sr),feedbackHandoff(sr),wetDeclick(sr){
         alpha=1-std::exp(-1.f/(sr*.015f));bandAlpha=1-std::exp(-1.f/(sr*.006f));fadeLength=std::max(1,int(sr*.008f));
         peakRelease=std::exp(-1.f/(sr*.04f));
         lowBand.setLowpassParams(250.0/(sr*.5),0);
@@ -170,7 +186,7 @@ public:
         toneLow.setLowShelfParams(1000.0/(sr*.5),0);toneHigh.setHighShelfParams(3500.0/(sr*.5),0);
     }
     void clear(){
-        oldTap.reset();newTap.reset();feedbackTap.reset();regenOldTap.reset();regenNewTap.reset();regenFeedbackTap.reset();outgoingTap.reset();feedbackHandoff.clear();
+        oldTap.reset();newTap.reset();feedbackTap.reset();regenOldTap.reset();regenNewTap.reset();regenFeedbackTap.reset();outgoingTap.reset();feedbackHandoff.clear();wetDeclick.clear();
         outgoingFrames=outgoingValid=0;outgoingAge=0.f;
         historyFrames=0;wasActive=false;historyDivision=-1;divisionPending=false;historyFade=0.f;
         lowBand.reset();upperBand.reset();highBand.reset();dubFilter.reset();toneLow.reset();toneHigh.reset();
@@ -208,7 +224,8 @@ public:
         const float currentAge=feedbackHandoff.tapAge();
         // Handoff changes the loop read at zero gain. Retire the old epoch,
         // keeping its already-written tail audible at its original delay.
-        if(active && wasActive && priorAge>0.f && std::abs(currentAge-priorAge)>rate*.001f && (division<0 || divisionPending)){
+        const bool retiring=active && wasActive && priorAge>0.f && std::abs(currentAge-priorAge)>rate*.001f && (division<0 || divisionPending);
+        if(retiring){
             divisionPending=false;
             outgoingAge=priorAge+1.f;outgoingFrames=0;outgoingValid=historyFrames;
             historyFrames=0;sendPeak=feedbackPeak=0.f;
@@ -242,8 +259,14 @@ public:
         const float da=tap(oldTap,injection,oldAge), db=tap(newTap,injection,newAge);
         const float ra=tap(regenOldTap,regenerated,oldAge), rb=tap(regenNewTap,regenerated,newAge);
         const float rf=tap(regenFeedbackTap,regenerated,feedbackHandoff.tapAge());
-        const float a=da+ra*valid(oldAge)*historyFade;
-        const float b=db+rb*valid(newAge)*historyFade;
+        // Fade in only the audible regenerated history; loop timing and direct
+        // first repeat retain their original sample-accurate gates.
+        auto audibleValid=[&](float age){
+            const float t=clamp((historyFrames-std::ceil(age))/(rate*.002f),0.f,1.f);
+            return t*t*(3.f-2.f*t);
+        };
+        const float a=da+ra*audibleValid(oldAge)*historyFade;
+        const float b=db+rb*audibleValid(newAge)*historyFade;
         previous=tap(feedbackTap,injection,feedbackHandoff.tapAge())+(active?rf*valid(feedbackHandoff.tapAge()):0.f);
         // Read retired history at fixed age, never feed it into the new loop.
         const float retired=tap(outgoingTap,regenerated,std::max(1.f,outgoingAge));
@@ -265,7 +288,7 @@ public:
         }
         const float colored=tick(toneHigh,tick(toneLow,delayed));
         const float fade=tail?float(tail)/fadeLength:1.f;
-        const float y=colored*wet*fade;
+        const float y=wetDeclick.process(colored*wet*fade,retiring);
         if(tail && --tail==0)clear();
         return std::isfinite(y)?y:0.f;
     }
@@ -326,6 +349,26 @@ int main(){
         const double ratio=std::sqrt(upperEnergy/allEnergy);
         assert(ratio>.82 && ratio<.88);
         std::cout<<"MID_HIGH_DIRECT rate="<<sr<<" ratio_318Hz="<<ratio<<std::endl;
+    }
+    // A history retirement may abruptly change the wet return. Verify exact
+    // continuity, smooth bounded recovery, rapid retrigger and steady identity.
+    for(int sr:{44100,48000}){
+        frequalizer::WetDeclick d(sr);
+        assert(d.process(.25f,false)==.25f);
+        float y=d.process(-.25f,true);
+        assert(std::abs(y-.25f)<1e-6f);
+        for(int i=1;i<=int(sr*.002f);++i){
+            const float next=d.process(-.25f,false);
+            assert(next<=y+1e-6f && next>=-.250001f);
+            assert(std::abs(next-y)<.02f);y=next;
+        }
+        assert(d.process(-.25f,false)==-.25f);
+        y=d.process(.2f,true);
+        assert(std::abs(y+.25f)<1e-6f);
+        for(int i=0;i<13;++i)y=d.process(.2f,false);
+        assert(std::abs(d.process(-.1f,true)-y)<1e-6f);
+        d.clear();assert(d.process(.125f,false)==.125f);
+        std::cout<<"WET_DECLICK rate="<<sr<<" continuity=1 recovery_ms=2 steady_identity=1"<<std::endl;
     }
     // Rapid beat / effect changes: old loop fades to zero before selecting
     // the latest requested age, then recovers in 2 ms. No clock changes.
