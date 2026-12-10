@@ -72,14 +72,14 @@ public final class FrameLatencyEstimator {
             if (size >= 5) {
                 System.arraycopy(window, 0, sorted, 0, size);
                 Arrays.sort(sorted, 0, size);
-                // At least five readings must agree within four milliseconds.
+                // At least five readings must agree within two milliseconds.
                 int best = 0;
                 double spread = Double.POSITIVE_INFINITY;
                 for (int i = 0; i + 4 < size; i++) {
                     double width = sorted[i + 4] - sorted[i];
                     if (width < spread) { spread = width; best = i; }
                 }
-                if (spread <= 4.0) estimate = sorted[best + 2];
+                if (spread <= 2.0) estimate = sorted[best + 2];
             }
         }
         return ms;
