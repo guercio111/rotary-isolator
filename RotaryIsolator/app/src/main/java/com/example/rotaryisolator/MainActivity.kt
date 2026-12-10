@@ -2988,6 +2988,7 @@ class MainActivity : Activity() {
                 var outputFramesWritten = 0L
                 val latencyEstimator = FrameLatencyEstimator(sampleRate)
                 val startupConfirmation = StartupLatencyConfirmation()
+                val phaseTracking = StartupLatencyConfirmation.Tracking()
                 val audioCheck = AudioCheck(sampleRate)
                 activeAudioCheck = audioCheck
                 var checkWasEnabled = false
@@ -3133,8 +3134,8 @@ class MainActivity : Activity() {
                             }
 
                             // Calibrate transport using matching frame ordinals, not
-                            // arbitrary timestamp differences. Hold the accepted value
-                            // stable until RST, a route change, or stream recreation.
+                            // arbitrary timestamp differences. Track only confirmed stable
+                            // changes in transport latency, not individual timestamp jitter.
                             val latencyNow = android.os.SystemClock.elapsedRealtime()
                             if (latencyNow - lastLatencyPoll >= 200L) {
                                 lastLatencyPoll = latencyNow
@@ -3154,6 +3155,7 @@ class MainActivity : Activity() {
                                     if (latencyEpoch != epoch) {
                                         latencyEstimator.reset()
                                         startupConfirmation.reset()
+                                        phaseTracking.reset()
                                         latencyEpoch = epoch
                                     }
                                     val inputStatus = record.getTimestamp(inputTs, android.media.AudioTimestamp.TIMEBASE_MONOTONIC)
@@ -3167,6 +3169,7 @@ class MainActivity : Activity() {
                                         val acceptedMs = latencyEstimator.estimateMs()
                                         var newlyAligned = false
                                         var confirmedMs = Double.NaN
+                                        var trackedMs = Double.NaN
                                         synchronized(fxLatencyStateLock) {
                                             if (epoch == fxLatencyEpoch) {
                                                 if (acceptedMs.isFinite() && !fxStartupPhaseAligned) {
@@ -3189,12 +3192,24 @@ class MainActivity : Activity() {
                                                         fxAutoPhaseCompensationMs = -confirmedMs.toFloat()
                                                         fxOutputLatencyMs = confirmedMs.toFloat()
                                                         newlyAligned = true
+                                                        phaseTracking.reset()
+                                                    } else if ((autoBpmEnabled && autoPhaseSynced) || delayClockLocked) {
+                                                        // Adjust only transport drift; never overwrite the DJ's manual trim, HOLD or flip.
+                                                        val previousMs = fxOutputLatencyMs.toDouble()
+                                                        trackedMs = phaseTracking.observe(rawMs, latencyNow, previousMs)
+                                                        if (trackedMs.isFinite()) {
+                                                            fxAutoPhaseCompensationMs -= (trackedMs - previousMs).toFloat()
+                                                            fxOutputLatencyMs = trackedMs.toFloat()
+                                                            newlyAligned = true
+                                                        }
+                                                    } else {
+                                                        phaseTracking.reset()
                                                     }
                                                 }
                                             }
                                         }
                                         if (newlyAligned) {
-                                            captureDiag("LATENCY: ${if (confirmedMs.isFinite()) "conferma avvio" else "calibrazione iniziale"} ${fxOutputLatencyMs}ms; inFrame=${inputTs.framePosition}; outFrame=${outputTs.framePosition}")
+                                            captureDiag("LATENCY: ${if (trackedMs.isFinite()) "mantenimento fase" else if (confirmedMs.isFinite()) "conferma avvio" else "calibrazione iniziale"} ${fxOutputLatencyMs}ms; inFrame=${inputTs.framePosition}; outFrame=${outputTs.framePosition}")
                                             handler.post {
                                                 if (epoch == fxLatencyEpoch && captureRunning) {
                                                     syncFxPhaseSeekToMeasuredPhase()
