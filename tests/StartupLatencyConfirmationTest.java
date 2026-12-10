@@ -45,6 +45,42 @@ public final class StartupLatencyConfirmationTest {
                 check(Math.abs(Math.IEEEremainder(83.1+correction,period))<1e-8,"shared correction "+i);
             }
         }
+        StartupLatencyConfirmation.Tracking tracking=new StartupLatencyConfirmation.Tracking();
+        double applied=78.25;
+        long time=0;
+        for(int window=0;window<5;window++) {
+            for(int i=0;i<7;i++,time+=200) {
+                double next=tracking.observe(85.25+(i%3)*.1,time,applied);
+                if(i<6)no(next,"no premature runtime correction");
+                else if(Double.isFinite(next)) {
+                    check(Math.abs(next-applied)<=2.00001,"bounded drift step");
+                    applied=next;
+                }
+            }
+        }
+        check(Math.abs(applied-85.35)<.75,"converges on sustained transport shift");
+        for(int i=0;i<35;i++,time+=200)
+            no(tracking.observe(i%2==0?80:92,time,applied),"reject unstable runtime timestamps");
+        tracking.reset();
+        for(int i=0;i<6;i++,time+=200)no(tracking.observe(70,time,applied),"partial plateau");
+        no(tracking.observe(Double.NaN,time,applied),"invalid timestamp clears window");
+        time+=200;
+        for(int i=0;i<6;i++,time+=200)no(tracking.observe(70,time,applied),"fresh plateau");
+        double next=tracking.observe(70,time,applied);
+        check(Math.abs(next-(applied-2))<.00001,"negative drift correction");
+        // Production wiring applies only the measured transport delta, preserving
+        // the independent flip and DJ's absolute manual trim relative to transport.
+        FxPhaseTrim preserved=new FxPhaseTrim();
+        preserved.nudgeAbsolute(0,false,-78.25,3.0);
+        preserved.toggleFlip(0);
+        for(int div=0;div<10;div++) {
+            double period=500*new double[]{1.0/16,1.0/8,1.0/4,1.0/2,3.0/4,1,2,4,8,16}[div];
+            double before=preserved.playbackOffsetMs(div,false,-78.25,period);
+            double after=preserved.playbackOffsetMs(div,false,-85.25,period);
+            check(Math.abs(FxPhaseTrim.wrap(after+7-before,period))<.00001,"relative phase preserved "+div);
+        }
+        check(preserved.isFlipped(0) && preserved.commonMs()==3.0,"DJ ownership preserved");
+        System.out.println("PASS: bounded runtime phase tracking, jitter rejection, convergence, flip and manual trim preservation");
         System.out.println("PASS: "+checks+" one-shot startup transport confirmation checks");
     }
 }
