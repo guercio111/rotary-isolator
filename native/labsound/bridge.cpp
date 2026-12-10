@@ -277,6 +277,20 @@ int main(){
         std::cout<<"HEADROOM_1603 mode="<<mode<<" input_peak="<<amplitude<<" wet_peak="<<peak<<" would_clip="<<over<<std::endl;
         if(amplitude==.5f)assert(peak<.90f && over==0);
     }
+    // Diagnostic only: fixed beat and continuous periodic musical proxy.
+    for(int mode=0;mode<3;++mode)for(int period:{24000,48000,96000,192000,384000}){
+        Channel c(48000);
+        double wet2[3]={},dry2[3]={},cross[3]={},mix2[3]={};int count[3]={};
+        for(int i=0;i<72*48000;++i){
+            float beat=float(i%24000)/24000.f;
+            float x=.12f*std::exp(-beat*12.f)*std::sin(6.283185307179586*700*i/48000)+.08f*std::sin(6.283185307179586*1703*i/48000);
+            float y=c.process(x,period,period,1,period,true,mode,1,.8f,0,false,true,true);
+            assert(std::isfinite(y));
+            int w=i/(24*48000);
+            wet2[w]+=y*y;dry2[w]+=x*x;cross[w]+=x*y;mix2[w]+=(x-y)*(x-y);++count[w];
+        }
+        for(int w=0;w<3;++w)std::cout<<"PERSIST_1618 mode="<<mode<<" period="<<period<<" window="<<w<<" wet_rms="<<std::sqrt(wet2[w]/count[w])<<" corr="<<cross[w]/std::sqrt(wet2[w]*dry2[w])<<" mix_rms="<<std::sqrt(mix2[w]/count[w])<<std::endl;
+    }
     const int periods[]={1500,3000,6000,12000,18000,24000,48000,96000,192000,384000};
     for(int mode=0;mode<3;++mode){
         Channel channel(48000);
