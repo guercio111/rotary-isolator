@@ -109,6 +109,14 @@ inline float softWet(float x){
 }
 
 inline float clamp(float x,float lo,float hi){return std::max(lo,std::min(x,hi));}
+// The retired tail must fade in from its first valid sample, not from
+// the earlier retirement timestamp. A partially filled history otherwise
+// becomes audible at full gain after a rapid division switch.
+inline float retiredEntryGain(float remaining,int validFrames,int elapsed,int fadeFrames){
+    const float validElapsed=float(validFrames)-remaining;
+    if(validElapsed<0.f || remaining<=0.f)return 0.f;
+    return clamp(std::min(float(elapsed+1),validElapsed+1.f)/float(fadeFrames),0.f,1.f);
+}
 // Change the recirculation read only at zero loop gain. Never sum two
 // correlated feedback taps, slew through old audio, or change the BPM clock.
 // The existing audible old/new tap crossfade remains exactly as before.
@@ -276,7 +284,7 @@ public:
             const float remaining=outgoingAge-float(outgoingFrames);
             if(remaining>0.f && remaining<=outgoingValid){
                 const float edge=clamp(remaining/float(fadeLength),0.f,1.f);
-                const float start=clamp(float(outgoingFrames+1)/fadeLength,0.f,1.f);
+                const float start=retiredEntryGain(remaining,outgoingValid,outgoingFrames,fadeLength);
                 retiredWet=retired*edge*start;
             }
             if(++outgoingFrames>=std::ceil(outgoingAge))outgoingValid=0;
@@ -370,6 +378,30 @@ int main(){
         assert(std::abs(d.process(-.1f,true)-y)<1e-6f);
         d.clear();assert(d.process(.125f,false)==.125f);
         std::cout<<"WET_DECLICK rate="<<sr<<" continuity=1 recovery_ms=2 steady_identity=1"<<std::endl;
+    }
+    // Regression: a retired delay with only part of its history populated
+    // must not jump to full gain when its first valid sample arrives.
+    // For fully populated history the original 1692 envelope is identical.
+    for(int sr:{44100,48000}){
+        const int fade=int(sr*.008f);
+        for(int age:{sr/32,sr/16,sr/4,sr/2,4*sr}){
+            for(int valid:{1,fade/2,fade,age/2,age,age+fade}){
+                if(valid<=0)continue;
+                float previous=0.f;
+                const int first=std::max(0,age-valid);
+                for(int elapsed=std::max(0,first-1);elapsed<std::min(age,first+fade+2);++elapsed){
+                    const float gain=frequalizer::retiredEntryGain(float(age-elapsed),valid,elapsed,fade);
+                    assert(gain>=0.f && gain<=1.f);
+                    assert(gain-previous<=1.f/fade+1e-6f);
+                    if(elapsed==first)assert(gain<=1.f/fade+1e-6f);
+                    if(valid>=age)assert(gain==frequalizer::clamp(float(elapsed+1)/fade,0.f,1.f));
+                    previous=gain;
+                }
+            }
+        }
+        assert(frequalizer::retiredEntryGain(100.5f,100,1000,fade)==0.f);
+        assert(frequalizer::retiredEntryGain(99.5f,100,1001,fade)<=1.5f/fade+1e-6f);
+        std::cout<<"RETIRED_ENTRY rate="<<sr<<" partial_history_ramp=1 full_history_identity=1"<<std::endl;
     }
     // Rapid beat / effect changes: old loop fades to zero before selecting
     // the latest requested age, then recovers in 2 ms. No clock changes.
