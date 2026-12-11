@@ -114,6 +114,9 @@ inline float softRegeneration(float x){
     const float a=std::abs(x);
     return a<=knee?x:std::copysign(knee+span*daisysp::SoftClip((a-knee)/span),x);
 }
+// Mild non-resonant feedback damping, never applied to the direct first repeat.
+inline float loopDampingAmount(int mode){return mode==0?.14f:(mode==1?.22f:.10f);}
+inline float loopDampingCoefficient(float rate){return 1.f-std::exp(-6.28318530718f*2600.f/rate);}
 inline float clamp(float x,float lo,float hi){return std::max(lo,std::min(x,hi));}
 // The retired tail must fade in from its first valid sample, not from
 // the earlier retirement timestamp. A partially filled history otherwise
@@ -182,6 +185,7 @@ class Channel {
     float previous=0,wet=0,regen=0,modeDub=0,l=1,m=1,h=1,toneDb=0;
     float alpha,bandAlpha,peakRelease;
     float sendPeak=0.f,feedbackPeak=0.f;
+    float loopLow=0.f,loopDamping=0.f,loopAlpha=0.f;
     int tail=0,fadeLength,coeffFrames=0;
     bool started=false;
     static float tick(lab::Biquad& filter,float x){float y=0;filter.process(&x,&y,1);return y;}
@@ -194,6 +198,7 @@ public:
         alpha=1-std::exp(-1.f/(sr*.015f));bandAlpha=1-std::exp(-1.f/(sr*.006f));fadeLength=std::max(1,int(sr*.008f));
         // Faster recovery after loud hits; retain instantaneous peak protection.
         peakRelease=std::exp(-1.f/(sr*.012f));
+        loopAlpha=loopDampingCoefficient(sr);
         lowBand.setLowpassParams(250.0/(sr*.5),0);
         upperBand.setHighpassParams(250.0/(sr*.5),0);
         highBand.setHighpassParams(2500.0/(sr*.5),0);
@@ -206,7 +211,7 @@ public:
         outgoingFrames=outgoingValid=0;outgoingAge=0.f;
         historyFrames=0;wasActive=false;historyDivision=-1;divisionPending=false;historyFade=0.f;
         lowBand.reset();upperBand.reset();highBand.reset();dubFilter.reset();dubHighpass.reset();toneLow.reset();toneHigh.reset();
-        previous=wet=regen=modeDub=toneDb=sendPeak=feedbackPeak=0;l=m=h=1;tail=coeffFrames=0;started=false;
+        previous=wet=regen=modeDub=toneDb=sendPeak=feedbackPeak=loopLow=loopDamping=0;l=m=h=1;tail=coeffFrames=0;started=false;
     }
     void reset(){if(started && !tail)tail=fadeLength;}
 #ifdef LABSOUND_HOST_TEST
@@ -219,7 +224,7 @@ public:
         // Only explicit OFF or RST clears history.
         const bool active=enabled && mix>0.f;
         if(!started&&!enabled)return 0;
-        if(!started){started=true;modeDub=mode==2?1.f:0.f;}
+        if(!started){started=true;modeDub=mode==2?1.f:0.f;loopDamping=loopDampingAmount(mode);}
         if(!enabled&&!tail)reset();
         // Feedback-only A/B: raise maximum regeneration; preserve curve, timing, routing and safety.
         const float target=(mode==0?.68f:(mode==1?.84f:.89f))*std::pow(clamp(fb,0,1),.65f);
@@ -242,7 +247,11 @@ public:
         // Soft-knee protection is shared but the three feedback gains differ.
         const float filtered=softRegeneration(bandlimited);
         const float open=softRegeneration(previous);
-        const float feedback=open+(filtered-open)*modeDub;
+        const float rawFeedback=open+(filtered-open)*modeDub;
+        loopDamping+=(loopDampingAmount(mode)-loopDamping)*alpha;
+        if(!active || fb<=0.f || tail)loopLow=0.f;
+        else loopLow+=loopAlpha*(rawFeedback-loopLow);
+        const float feedback=rawFeedback+loopDamping*(loopLow-rawFeedback);
         if(division>=0 && division!=historyDivision){divisionPending=historyDivision>=0;historyDivision=division;}
         const float priorAge=feedbackHandoff.tapAge();
         feedbackHandoff.update(std::max(1.f,feedbackAge-1.f),mode);
@@ -253,7 +262,7 @@ public:
         if(retiring){
             divisionPending=false;
             outgoingAge=priorAge+1.f;outgoingFrames=0;outgoingValid=historyFrames;
-            historyFrames=0;sendPeak=feedbackPeak=0.f;
+            historyFrames=0;sendPeak=feedbackPeak=loopLow=0.f;
         }
         // Peak envelopes constrain only recirculation when it would overload.
         // Leave the first repeat, linear low-level tails and delay timing untouched.
@@ -686,7 +695,15 @@ int main(){
         const double eighth=energy(mode,3000,1,1,0,8,highOnly);
         assert(first>0 && eighth>0);
         const double ratio=eighth/first;
-        if(mode<2)assert(std::abs(ratio-std::pow(mode==0?.68:.84,7))<.005);
+        if(mode<2){
+            const double a=loopDampingCoefficient(48000),q=1-a,d=loopDampingAmount(mode);
+            const double w=6.283185307179586*3000/48000;
+            const double den=1-2*q*std::cos(w)+q*q;
+            const double re=1-d+d*a*(1-q*std::cos(w))/den;
+            const double im=-d*a*q*std::sin(w)/den;
+            const double expected=std::pow((mode==0?.68:.84)*std::sqrt(re*re+im*im),7);
+            assert(std::abs(ratio-expected)<.008);
+        }
         std::cout<<"LONG_TAIL mode="<<mode<<" high_only="<<highOnly<<" eighth_ratio="<<ratio<<std::endl;
     }
     const int periods[]={1500,3000,6000,12000,18000,24000,48000,96000,192000,384000};
@@ -711,7 +728,7 @@ int main(){
             assert(std::abs(firstAmp-.24f)<.002f);
             assert(maxTail>.001f);
             if(mode<2){
-                const float expected=mode==0?.68f:.84f;
+                const float expected=(mode==0?.68f:.84f)*(1-loopDampingAmount(mode)*(1-loopDampingCoefficient(48000)));
                 assert(std::abs(second/firstAmp-expected)<.003f);
                 assert(std::abs(third/firstAmp-expected*expected)<.004f);
             }
