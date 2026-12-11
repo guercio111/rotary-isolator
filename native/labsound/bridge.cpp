@@ -172,7 +172,7 @@ class Channel {
     float historyFade=0.f;
     FeedbackHandoff feedbackHandoff;
     WetDeclick wetDeclick;
-    lab::Biquad lowBand,upperBand,highBand,dubFilter,toneLow,toneHigh;
+    lab::Biquad lowBand,upperBand,highBand,dubFilter,dubHighpass,toneLow,toneHigh;
     float previous=0,wet=0,regen=0,modeDub=0,l=1,m=1,h=1,toneDb=0;
     float alpha,bandAlpha,peakRelease;
     float sendPeak=0.f,feedbackPeak=0.f;
@@ -191,13 +191,14 @@ public:
         upperBand.setHighpassParams(250.0/(sr*.5),0);
         highBand.setHighpassParams(2500.0/(sr*.5),0);
         dubFilter.setLowpassParams(4200.0/(sr*.5),0);
+        dubHighpass.setHighpassParams(65.0/(sr*.5),0);
         toneLow.setLowShelfParams(1000.0/(sr*.5),0);toneHigh.setHighShelfParams(3500.0/(sr*.5),0);
     }
     void clear(){
         oldTap.reset();newTap.reset();feedbackTap.reset();regenOldTap.reset();regenNewTap.reset();regenFeedbackTap.reset();outgoingTap.reset();feedbackHandoff.clear();wetDeclick.clear();
         outgoingFrames=outgoingValid=0;outgoingAge=0.f;
         historyFrames=0;wasActive=false;historyDivision=-1;divisionPending=false;historyFade=0.f;
-        lowBand.reset();upperBand.reset();highBand.reset();dubFilter.reset();toneLow.reset();toneHigh.reset();
+        lowBand.reset();upperBand.reset();highBand.reset();dubFilter.reset();dubHighpass.reset();toneLow.reset();toneHigh.reset();
         previous=wet=regen=modeDub=toneDb=sendPeak=feedbackPeak=0;l=m=h=1;tail=coeffFrames=0;started=false;
     }
     void reset(){if(started && !tail)tail=fadeLength;}
@@ -214,7 +215,7 @@ public:
         if(!started){started=true;modeDub=mode==2?1.f:0.f;}
         if(!enabled&&!tail)reset();
         // Feedback-only A/B: raise maximum regeneration; preserve curve, timing, routing and safety.
-        const float target=(mode==0?.56f:(mode==1?.79f:.77f))*std::pow(clamp(fb,0,1),.65f);
+        const float target=(mode==0?.56f:(mode==1?.79f:.89f))*std::pow(clamp(fb,0,1),.65f);
         regen+=((active?target:0.f)-regen)*alpha;modeDub+=((mode==2?1.f:0.f)-modeDub)*alpha;wet+=((active&&!tail?std::pow(clamp(mix,0,1),.65f):0.f)-wet)*alpha;
         l+=((lo?1.f:0.f)-l)*bandAlpha;m+=((mi?1.f:0.f)-m)*bandAlpha;h+=((hi?1.f:0.f)-h)*bandAlpha;
         const float bass=tick(lowBand,x),treble=tick(highBand,x),middle=x-bass-treble;
@@ -225,7 +226,15 @@ public:
         const float upper=tick(upperBand,x);
         const float upperWeight=std::max(0.f,std::min(m,h)-l);
         const float send=bass*l+middle*m+treble*h+upperWeight*(upper-(x-bass));
-        const float filtered=tick(dubFilter,previous);
+        // Experimental Dub Echo: band-limited recirculation and unity-gain soft knee.
+        // Concept reference: https://github.com/Cd1s/EngineX-OS/issues/88
+        // Independent implementation using existing LabSound and DaisySP kernels;
+        // no EngineX source imported, no change to the clock or delay read ages.
+        const float bandlimited=tick(dubFilter,tick(dubHighpass,previous));
+        constexpr float knee=.58f, span=.26f;
+        const float magnitude=std::abs(bandlimited);
+        const float filtered=magnitude<=knee?bandlimited:
+            std::copysign(knee+span*daisysp::SoftClip((magnitude-knee)/span),bandlimited);
         const float feedback=previous+(filtered-previous)*modeDub;
         if(division>=0 && division!=historyDivision){divisionPending=historyDivision>=0;historyDivision=division;}
         const float priorAge=feedbackHandoff.tapAge();
