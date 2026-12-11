@@ -115,7 +115,7 @@ internal class StereoFxProcessor(private val sampleRate: Int, private val blockF
             for(i in 0 until count){output[2*i]=wl[i];output[2*i+1]=wr[i]}
             if(delayEnabled || labHandle!=0L){
                 if(labHandle==0L)labHandle=LabSoundNative.create(sampleRate)
-                LabSoundNative.render(labHandle,input,output,count,rawTrace.old,rawTrace.next,rawTrace.blend,rawTrace.feedbackNext,delayEnabled,delayMode,delayMixPercent,delayFeedbackPercent,delayTonePercent,fxLowEnabled,fxMidEnabled,fxHighEnabled,fresh,nativeTiming.installedDivision())
+                LabSoundNative.render(labHandle,input,output,count,rawTrace.old,rawTrace.next,rawTrace.blend,rawTrace.feedbackNext,delayEnabled,delayMode,delayMixPercent,delayFeedbackPercent,delayTonePercent,fxLowEnabled,fxMidEnabled,fxHighEnabled,fresh,nativeTiming.installedDivision(), if (!delayManualMode && delayDivision >= 6 && nativeTiming.installedDivision() == delayDivision) sampleRate * 60f / delayBpm.coerceIn(60f,180f) else 0f)
             }
             rawPeak=0f
             for(i in 0 until count*2)rawPeak=maxOf(rawPeak,abs(output[i].toInt())/32768f)
@@ -1558,7 +1558,7 @@ internal object LabSoundNative {
     init { System.loadLibrary("frequalizer_labsound") }
     external fun create(rate:Int):Long
     external fun destroy(handle:Long)
-    external fun render(handle:Long,input:ShortArray,output:ShortArray,count:Int,old:FloatArray,next:FloatArray,blend:FloatArray,feedbackAge:FloatArray,enabled:Boolean,mode:Int,mix:Int,fb:Int,tone:Int,low:Boolean,mid:Boolean,high:Boolean,reset:Boolean,division:Int)
+    external fun render(handle:Long,input:ShortArray,output:ShortArray,count:Int,old:FloatArray,next:FloatArray,blend:FloatArray,feedbackAge:FloatArray,enabled:Boolean,mode:Int,mix:Int,fb:Int,tone:Int,low:Boolean,mid:Boolean,high:Boolean,reset:Boolean,division:Int,slowBeatFrames:Float)
 }
 
 // Native route: only established phase arithmetic; no PCM, filters or echo buffers.

@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <vector>
 #include "internal/DelayDSPKernel.h"
 #include "internal/Biquad.h"
 // DaisySP upstream SoftLimit/SoftClip, extracted without modification.
@@ -168,6 +169,38 @@ public:
         previous=x;return x;
     }
 };
+// Finite progressive tail, fed by the already aligned first repeat. The
+// three additional echoes arrive after 1, 3 and 7 beats (gaps 1, 2, 4).
+// A generation counter invalidates stale history without clearing megabytes
+// on the audio thread. No recursive feedback or moving read head.
+class ProgressiveTail {
+    const float rate, alpha;
+    std::vector<float> ring;
+    int pos=0, valid=0, beat=0, lastMode=-1,lastDivision=-1;
+    float low=0.f;
+public:
+    explicit ProgressiveTail(float sr):rate(sr),alpha(loopDampingCoefficient(sr)),ring(int(sr*7)+8,0.f){}
+    void clear(){valid=0;beat=0;lastMode=lastDivision=-1;low=0.f;}
+    float process(float first,float beatFrames,int division,int mode,float gain,bool active){
+        if(!active || beatFrames<=0.f){clear();return 0.f;}
+        const int requested=std::max(1,std::min(int(rate),int(std::round(beatFrames))));
+        if(beat==0 || mode!=lastMode || division!=lastDivision || std::abs(requested-beat)>std::max(1,beat/200)){
+            clear();beat=requested;lastMode=mode;lastDivision=division;
+        }
+        auto read=[&](int n){
+            if(valid<n)return 0.f;
+            return ring[(pos+int(ring.size())-n)%int(ring.size())];
+        };
+        // Feed-forward only: no accumulation from one tail into another.
+        const float g=clamp(gain*.76f,0.f,.69f);
+        const float y=g*read(beat)+g*g*read(3*beat)+g*g*g*read(7*beat);
+        low+=alpha*(first-low);
+        ring[pos]=softRegeneration(first+loopDampingAmount(mode)*(low-first));
+        if(++pos==int(ring.size()))pos=0;
+        valid=std::min(valid+1,int(ring.size())-1);
+        return y;
+    }
+};
 // Real upstream kernels: separate audible reads and an unshifted feedback read.
 class Channel {
     const float rate;
@@ -181,6 +214,8 @@ class Channel {
     float historyFade=0.f;
     FeedbackHandoff feedbackHandoff;
     WetDeclick wetDeclick;
+    ProgressiveTail progressiveTail;
+    bool wasProgressive=false;
     lab::Biquad lowBand,upperBand,highBand,dubFilter,dubHighpass,toneLow,toneHigh;
     float previous=0,wet=0,regen=0,modeDub=0,l=1,m=1,h=1,toneDb=0;
     float alpha,bandAlpha,peakRelease;
@@ -194,7 +229,7 @@ class Channel {
         float y=0;kernel.process(lock,&x,&y,1);return y;
     }
 public:
-    explicit Channel(float sr):rate(sr),ctx(sr),lock(&ctx),oldTap(34.0,sr),newTap(34.0,sr),feedbackTap(34.0,sr),regenOldTap(34.0,sr),regenNewTap(34.0,sr),regenFeedbackTap(34.0,sr),outgoingTap(34.0,sr),feedbackHandoff(sr),wetDeclick(sr){
+    explicit Channel(float sr):rate(sr),ctx(sr),lock(&ctx),oldTap(34.0,sr),newTap(34.0,sr),feedbackTap(34.0,sr),regenOldTap(34.0,sr),regenNewTap(34.0,sr),regenFeedbackTap(34.0,sr),outgoingTap(34.0,sr),feedbackHandoff(sr),wetDeclick(sr),progressiveTail(sr){
         alpha=1-std::exp(-1.f/(sr*.015f));bandAlpha=1-std::exp(-1.f/(sr*.006f));fadeLength=std::max(1,int(sr*.008f));
         // Faster recovery after loud hits; retain instantaneous peak protection.
         peakRelease=std::exp(-1.f/(sr*.012f));
@@ -209,6 +244,7 @@ public:
     void clear(){
         oldTap.reset();newTap.reset();feedbackTap.reset();regenOldTap.reset();regenNewTap.reset();regenFeedbackTap.reset();outgoingTap.reset();feedbackHandoff.clear();wetDeclick.clear();
         outgoingFrames=outgoingValid=0;outgoingAge=0.f;
+        progressiveTail.clear();wasProgressive=false;
         historyFrames=0;wasActive=false;historyDivision=-1;divisionPending=false;historyFade=0.f;
         lowBand.reset();upperBand.reset();highBand.reset();dubFilter.reset();dubHighpass.reset();toneLow.reset();toneHigh.reset();
         previous=wet=regen=modeDub=toneDb=sendPeak=feedbackPeak=loopLow=loopDamping=0;l=m=h=1;tail=coeffFrames=0;started=false;
@@ -218,11 +254,14 @@ public:
     float diagRequested=0.f,diagSafe=0.f,diagHandoff=1.f;
     bool diagRetiring=false;
 #endif
-    float process(float x,float oldAge,float newAge,float blend,float feedbackAge,bool enabled,int mode,float mix,float fb,float tone,bool lo,bool mi,bool hi,int division=-1){
+    float process(float x,float oldAge,float newAge,float blend,float feedbackAge,bool enabled,int mode,float mix,float fb,float tone,bool lo,bool mi,bool hi,int division=-1,float slowBeatFrames=0.f){
         // Keep the direct delay line primed at zero LEVEL for immediate
         // reopening, but do not secretly regenerate echoes while closed.
         // Only explicit OFF or RST clears history.
         const bool active=enabled && mix>0.f;
+        const bool progressive=slowBeatFrames>0.f && division>=6;
+        const bool progressiveBoundary=progressive!=wasProgressive;
+        wasProgressive=progressive;
         if(!started&&!enabled)return 0;
         if(!started){started=true;modeDub=mode==2?1.f:0.f;loopDamping=loopDampingAmount(mode);}
         if(!enabled&&!tail)reset();
@@ -283,7 +322,7 @@ public:
         wasActive=active;
         if(active)historyFrames=std::min(historyFrames+1,int(34.f*rate));
         historyFade=active?1.f:std::max(0.f,historyFade-1.f/fadeLength);
-        const float regenerated=(enabled&&!tail&&active)?safeGain*feedback:0.f;
+        const float regenerated=(enabled&&!tail&&active&&!progressive)?safeGain*feedback:0.f;
         // Epoch gate: stale ring samples cannot re-enter after LEVEL reopens.
         // No allocation or large buffer clear on the audio thread at LEVEL changes.
         auto valid=[&](float age){return historyFrames>=std::ceil(age)+1.f?1.f:0.f;};
@@ -314,7 +353,9 @@ public:
             }
             if(++outgoingFrames>=std::ceil(outgoingAge))outgoingValid=0;
         }
-        const float delayed=a+(b-a)*clamp(blend,0,1)+retiredWet;
+        const float first=da+(db-da)*clamp(blend,0,1);
+        const float slow=progressiveTail.process(first,slowBeatFrames,division,mode,regen,progressive&&active&&!tail&&fb>0.f&&blend>=.999f);
+        const float delayed=progressive?first+slow:a+(b-a)*clamp(blend,0,1)+retiredWet;
         toneDb+=(tone-toneDb)*alpha;
         if((coeffFrames++ & 31)==0){
             toneLow.setLowShelfParams(1500.0/(rate*.5),-24.f*std::max(0.f,toneDb));
@@ -322,7 +363,7 @@ public:
         }
         const float colored=tick(toneHigh,tick(toneLow,delayed));
         const float fade=tail?float(tail)/fadeLength:1.f;
-        const float y=wetDeclick.process(colored*wet*fade,retiring);
+        const float y=wetDeclick.process(colored*wet*fade,retiring||progressiveBoundary);
         if(tail && --tail==0)clear();
         return std::isfinite(y)?y:0.f;
     }
@@ -332,13 +373,13 @@ class Stereo {
 public:
     explicit Stereo(float sr):left(sr){}
     void reset(){left.reset();}
-    void process(const int16_t* in,int16_t* out,int n,const float* oldAge,const float* newAge,const float* blend,const float* feedbackAge,bool enabled,int mode,int mix,int feedback,int tone,bool lo,bool mi,bool hi,int division=-1){
+    void process(const int16_t* in,int16_t* out,int n,const float* oldAge,const float* newAge,const float* blend,const float* feedbackAge,bool enabled,int mode,int mix,int feedback,int tone,bool lo,bool mi,bool hi,int division=-1,float slowBeatFrames=0.f){
         const float m=clamp(mix/100.f,0,1),fb=clamp(feedback/90.f,0,1),t=clamp((tone-50)/50.f,-1,1);
         for(int i=0;i<n;++i){
             // 1600 clean baseline, mono send and a single LabSound delay loop.
             // Dry playback is external; existing reverb return remains untouched.
             const float mono=(float(in[2*i])+float(in[2*i+1]))/65536.f;
-            const float a=softWet(left.process(mono,oldAge[i],newAge[i],blend[i],feedbackAge[i],enabled,mode,m,fb,t,lo,mi,hi,division));
+            const float a=softWet(left.process(mono,oldAge[i],newAge[i],blend[i],feedbackAge[i],enabled,mode,m,fb,t,lo,mi,hi,division,slowBeatFrames));
             const float b=a;
             // Diagnostic: invert only the delay WET return. Reverb, loop and clock unchanged.
             out[2*i]=int16_t(clamp(out[2*i]/32768.f-a,-.90f,.90f)*32767.f);
@@ -706,6 +747,25 @@ int main(){
         }
         std::cout<<"LONG_TAIL mode="<<mode<<" high_only="<<highOnly<<" eighth_ratio="<<ratio<<std::endl;
     }
+    // Real Channel impulse: preserve the first repeat at the selected beat
+    // division, then finite descending echoes with widening intervals.
+    for(int div=6;div<=9;++div)for(int mode=0;mode<3;++mode){
+        constexpr int sr=48000, beat=24000;
+        const int period=beat*(1<<(div-5));
+        Channel c(sr);
+        auto run=[&](float x,float fb){return c.process(x,period,period,1,period,true,mode,1,fb,0,true,true,true,div,beat);};
+        for(int i=0;i<sr;++i)run(0,1);
+        float peaks[4]={};int starts[4]={period,period+beat,period+3*beat,period+7*beat};
+        for(int i=0;i<=starts[3]+128;++i){
+            const float y=run(i==0?.5f:0.f,1);
+            assert(std::isfinite(y));
+            if(i<period)assert(std::abs(y)<1e-6f);
+            for(int j=0;j<4;++j)if(i>=starts[j]&&i<starts[j]+128)peaks[j]=std::max(peaks[j],std::abs(y));
+        }
+        assert(std::abs(peaks[0]-.24f)<.002f);
+        assert(peaks[0]>peaks[1]&&peaks[1]>peaks[2]&&peaks[2]>peaks[3]&&peaks[3]>.005f);
+        std::cout<<"PROGRESSIVE_TAIL div="<<div<<" mode="<<mode<<" first="<<peaks[0]<<" second="<<peaks[1]<<" third="<<peaks[2]<<" fourth="<<peaks[3]<<std::endl;
+    }
     const int periods[]={1500,3000,6000,12000,18000,24000,48000,96000,192000,384000};
     for(int mode=0;mode<3;++mode){
         Channel channel(48000);
@@ -744,14 +804,14 @@ extern "C" JNIEXPORT jlong JNICALL Java_com_example_rotaryisolator_LabSoundNativ
     catch(...){env->ThrowNew(env->FindClass("java/lang/IllegalStateException"),"LabSound allocation failed");return 0;}
 }
 extern "C" JNIEXPORT void JNICALL Java_com_example_rotaryisolator_LabSoundNative_destroy(JNIEnv*,jobject,jlong handle){delete reinterpret_cast<Stereo*>(handle);}
-extern "C" JNIEXPORT void JNICALL Java_com_example_rotaryisolator_LabSoundNative_render(JNIEnv* env,jobject,jlong handle,jshortArray input,jshortArray output,jint n,jfloatArray oldAge,jfloatArray newAge,jfloatArray blend,jfloatArray feedbackAge,jboolean enabled,jint mode,jint mix,jint fb,jint tone,jboolean low,jboolean mid,jboolean high,jboolean reset,jint division){
+extern "C" JNIEXPORT void JNICALL Java_com_example_rotaryisolator_LabSoundNative_render(JNIEnv* env,jobject,jlong handle,jshortArray input,jshortArray output,jint n,jfloatArray oldAge,jfloatArray newAge,jfloatArray blend,jfloatArray feedbackAge,jboolean enabled,jint mode,jint mix,jint fb,jint tone,jboolean low,jboolean mid,jboolean high,jboolean reset,jint division,jfloat slowBeatFrames){
     auto* state=reinterpret_cast<Stereo*>(handle);
     if(!state||n<0||env->GetArrayLength(input)<2*n||env->GetArrayLength(output)<2*n||env->GetArrayLength(oldAge)<n||env->GetArrayLength(newAge)<n||env->GetArrayLength(blend)<n||env->GetArrayLength(feedbackAge)<n)return;
     jshort* in=env->GetShortArrayElements(input,nullptr);jshort* out=env->GetShortArrayElements(output,nullptr);
     jfloat* a=env->GetFloatArrayElements(oldAge,nullptr);jfloat* b=env->GetFloatArrayElements(newAge,nullptr);jfloat* c=env->GetFloatArrayElements(blend,nullptr);jfloat* d=env->GetFloatArrayElements(feedbackAge,nullptr);
     if(in&&out&&a&&b&&c&&d){
         if(reset)state->reset();
-        state->process(in,out,n,a,b,c,d,enabled,mode,mix,fb,tone,low,mid,high,division);
+        state->process(in,out,n,a,b,c,d,enabled,mode,mix,fb,tone,low,mid,high,division,slowBeatFrames);
     }
     if(in)env->ReleaseShortArrayElements(input,in,JNI_ABORT);if(out)env->ReleaseShortArrayElements(output,out,0);
     if(a)env->ReleaseFloatArrayElements(oldAge,a,JNI_ABORT);if(b)env->ReleaseFloatArrayElements(newAge,b,JNI_ABORT);if(c)env->ReleaseFloatArrayElements(blend,c,JNI_ABORT);if(d)env->ReleaseFloatArrayElements(feedbackAge,d,JNI_ABORT);
