@@ -696,7 +696,7 @@ int main(){
         assert(first>0 && eighth>0);
         const double ratio=eighth/first;
         if(mode<2){
-            const double a=loopDampingCoefficient(48000),q=1-a,d=loopDampingAmount(mode);
+            const double a=frequalizer::loopDampingCoefficient(48000),q=1-a,d=frequalizer::loopDampingAmount(mode);
             const double w=6.283185307179586*3000/48000;
             const double den=1-2*q*std::cos(w)+q*q;
             const double re=1-d+d*a*(1-q*std::cos(w))/den;
@@ -728,7 +728,7 @@ int main(){
             assert(std::abs(firstAmp-.24f)<.002f);
             assert(maxTail>.001f);
             if(mode<2){
-                const float expected=(mode==0?.68f:.84f)*(1-loopDampingAmount(mode)*(1-loopDampingCoefficient(48000)));
+                const float expected=(mode==0?.68f:.84f)*(1-frequalizer::loopDampingAmount(mode)*(1-frequalizer::loopDampingCoefficient(48000)));
                 assert(std::abs(second/firstAmp-expected)<.003f);
                 assert(std::abs(third/firstAmp-expected*expected)<.004f);
             }
