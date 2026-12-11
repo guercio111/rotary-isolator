@@ -1960,9 +1960,9 @@ class MainActivity : Activity() {
                     delayClockLocked = !delayClockLocked
                     validatedBeatEngine.setClockLocked(delayClockLocked)
                     if (delayClockLocked) {
-                        claimFxStartupPhase()
-                        // Preserve the phase already aligned by ear/jog and stop
-                        // AUTO's pending acquisition from re-syncing it.
+                        // LOCK freezes tempo, not the initial transport calibration.
+                        // Only an explicit manual phase operation claims ownership.
+                        // Keep AUTO from re-acquiring the master clock while locked.
                         autoPhaseSynced = true
                         delayBpm = validatedBeatEngine.getClockBpm().coerceIn(60f,180f)
                         // LOCK changes only the tempo clock. Keep the FX jog at
@@ -3185,8 +3185,8 @@ class MainActivity : Activity() {
                                                 if (fxStartupPhaseAligned) {
                                                     confirmedMs = startupConfirmation.observe(
                                                         rawMs, latencyNow,
-                                                        autoBpmEnabled && autoPhaseSynced && !delayClockLocked,
-                                                        fxStartupUserOwned || delayClockLocked,
+                                                        (autoBpmEnabled && autoPhaseSynced) || delayClockLocked,
+                                                        fxStartupUserOwned,
                                                         fxOutputLatencyMs.toDouble())
                                                     if (confirmedMs.isFinite()) {
                                                         fxAutoPhaseCompensationMs = -confirmedMs.toFloat()
