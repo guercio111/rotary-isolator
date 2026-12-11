@@ -35,14 +35,14 @@ jobs:
       - name: Extract project
         run: unzip RotaryIsolator-build-package.zip -d extracted
 
-      - name: Set FREQUALIZER DUB LAB build label
+      - name: Set FREQUALIZER DUB S25 build label
         run: |
           python3 - <<'PY'
           from pathlib import Path
           import os
           import re
           build_number = os.environ.get("GITHUB_RUN_NUMBER", "DEV")
-          label = f"FREQUALIZER DUB LAB {build_number}"
+          label = f"FREQUALIZER DUB S25 {build_number}"
           manifests = list(Path("extracted").rglob("AndroidManifest.xml"))
           if not manifests:
               raise SystemExit("AndroidManifest.xml not found")
@@ -120,6 +120,10 @@ jobs:
               closing = "/>" if tag.rstrip().endswith("/>") else ">"
               body = tag.rstrip()[:-2].rstrip() if closing == "/>" else tag.rstrip()[:-1].rstrip()
               tag = body + ' android:configChanges="' + required + '"' + closing
+          tag = re.sub(r'\s+android:screenOrientation="[^"]*"', '', tag)
+          closing = "/>" if tag.rstrip().endswith("/>") else ">"
+          body = tag.rstrip()[:-2].rstrip() if closing == "/>" else tag.rstrip()[:-1].rstrip()
+          tag = body + ' android:screenOrientation="portrait"' + closing
           xml = xml[:match.start()] + tag + xml[match.end():]
           import xml.etree.ElementTree as ET
           ET.fromstring(xml)
@@ -138,12 +142,12 @@ jobs:
           is_kts = p.name.endswith(".kts")
           if is_kts:
               block = "    compileOptions {\n        sourceCompatibility = JavaVersion.VERSION_17\n        targetCompatibility = JavaVersion.VERSION_17\n    }\n"
-              app_id_line = '        applicationId = "com.example.rotaryisolator.enginexdub"\n'
+              app_id_line = '        applicationId = "com.example.rotaryisolator.enginexdubs25"\n'
               s = re.sub(r'(?m)^\s*applicationIdSuffix\s*=.*\n', '', s)
               s = re.sub(r'(?m)^\s*applicationId\s*=.*\n', '', s)
           else:
               block = "    compileOptions {\n        sourceCompatibility JavaVersion.VERSION_17\n        targetCompatibility JavaVersion.VERSION_17\n    }\n"
-              app_id_line = '        applicationId "com.example.rotaryisolator.enginexdub"\n'
+              app_id_line = '        applicationId "com.example.rotaryisolator.enginexdubs25"\n'
               s = re.sub(r'(?m)^\s*applicationIdSuffix\s+.*\n', '', s)
               s = re.sub(r'(?m)^\s*applicationId\s+.*\n', '', s)
           if "defaultConfig {" not in s:
@@ -154,7 +158,7 @@ jobs:
           if "sourceCompatibility" not in s:
               s = s.replace("android {", "android {\n" + block, 1)
           p.write_text(s)
-          print("Configured unique applicationId: com.example.rotaryisolator.enginexdub")
+          print("Configured unique applicationId: com.example.rotaryisolator.enginexdubs25")
           PY
       # Gate the experimental APK on the corresponding-frame latency tests.
       - name: Verify phase fader layout identity
@@ -250,10 +254,10 @@ jobs:
         run: |
           SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           APK="extracted/RotaryIsolator/app/build/outputs/apk/debug/app-debug.apk"
-          "${SDK_ROOT}/build-tools/35.0.0/aapt" dump badging "$APK" | grep -F "package: name='com.example.rotaryisolator.enginexdub'"
+          "${SDK_ROOT}/build-tools/35.0.0/aapt" dump badging "$APK" | grep -F "package: name='com.example.rotaryisolator.enginexdubs25'"
           sha256sum "$APK"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: FREQUALIZER-DUB-LAB-build${{ github.run_number }}
+          name: FREQUALIZER-DUB-S25-build${{ github.run_number }}
           path: extracted/RotaryIsolator/app/build/outputs/apk/debug/app-debug.apk
