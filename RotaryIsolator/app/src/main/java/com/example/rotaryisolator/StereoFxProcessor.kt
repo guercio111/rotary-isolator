@@ -1937,6 +1937,17 @@ internal class NativeReverbOnly(private val sampleRate:Int) {
     }
 
 
+    // Independent unity-gain soft knee in the diffuse FDN loop. Below the
+    // knee the established decay is unchanged; do not tempo-sync the reverb.
+    private fun softRegeneration(x: Float): Float {
+        val a = abs(x)
+        if (a <= .58f) return x
+        val u = ((a - .58f) / .26f).coerceAtMost(3f)
+        val u2 = u * u
+        val y = .58f + .26f * (u * (27f + u2) / (27f + 9f * u2))
+        return if (x < 0f) -y else y
+    }
+
     fun process(input:ShortArray,output:ShortArray,count:Int,mixPercent:Int,freeze:Boolean,inputEnabled:Boolean,
                 reverbLowEnabled:Boolean,reverbMidEnabled:Boolean,reverbHighEnabled:Boolean,
                 reverbFeedbackPercent:Int,reverbDecayPercent:Int,reverbColorPercent:Int) {
@@ -2026,7 +2037,7 @@ internal class NativeReverbOnly(private val sampleRate:Int) {
             // of returning eight individually recognizable echo trains.
             hadamard(matrix)
             for (n in 0 until 8) {
-                lines[n].write(excitation * inputPattern[n] + matrix[n] * feedback)
+                lines[n].write(excitation * inputPattern[n] + softRegeneration(matrix[n] * feedback))
             }
 
             wet *= 0.375f

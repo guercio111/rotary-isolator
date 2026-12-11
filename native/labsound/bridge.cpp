@@ -108,6 +108,12 @@ inline float softWet(float x){
     return std::copysign(knee+span*daisysp::SoftClip((a-knee)/span),x);
 }
 
+// Unity at low levels, smooth bounded peak regeneration in every mode.
+inline float softRegeneration(float x){
+    constexpr float knee=.58f, span=.26f;
+    const float a=std::abs(x);
+    return a<=knee?x:std::copysign(knee+span*daisysp::SoftClip((a-knee)/span),x);
+}
 inline float clamp(float x,float lo,float hi){return std::max(lo,std::min(x,hi));}
 // The retired tail must fade in from its first valid sample, not from
 // the earlier retirement timestamp. A partially filled history otherwise
@@ -186,7 +192,8 @@ class Channel {
 public:
     explicit Channel(float sr):rate(sr),ctx(sr),lock(&ctx),oldTap(34.0,sr),newTap(34.0,sr),feedbackTap(34.0,sr),regenOldTap(34.0,sr),regenNewTap(34.0,sr),regenFeedbackTap(34.0,sr),outgoingTap(34.0,sr),feedbackHandoff(sr),wetDeclick(sr){
         alpha=1-std::exp(-1.f/(sr*.015f));bandAlpha=1-std::exp(-1.f/(sr*.006f));fadeLength=std::max(1,int(sr*.008f));
-        peakRelease=std::exp(-1.f/(sr*.04f));
+        // Faster recovery after loud hits; retain instantaneous peak protection.
+        peakRelease=std::exp(-1.f/(sr*.012f));
         lowBand.setLowpassParams(250.0/(sr*.5),0);
         upperBand.setHighpassParams(250.0/(sr*.5),0);
         highBand.setHighpassParams(2500.0/(sr*.5),0);
@@ -215,7 +222,7 @@ public:
         if(!started){started=true;modeDub=mode==2?1.f:0.f;}
         if(!enabled&&!tail)reset();
         // Feedback-only A/B: raise maximum regeneration; preserve curve, timing, routing and safety.
-        const float target=(mode==0?.56f:(mode==1?.79f:.89f))*std::pow(clamp(fb,0,1),.65f);
+        const float target=(mode==0?.68f:(mode==1?.84f:.89f))*std::pow(clamp(fb,0,1),.65f);
         regen+=((active?target:0.f)-regen)*alpha;modeDub+=((mode==2?1.f:0.f)-modeDub)*alpha;wet+=((active&&!tail?std::pow(clamp(mix,0,1),.65f):0.f)-wet)*alpha;
         l+=((lo?1.f:0.f)-l)*bandAlpha;m+=((mi?1.f:0.f)-m)*bandAlpha;h+=((hi?1.f:0.f)-h)*bandAlpha;
         const float bass=tick(lowBand,x),treble=tick(highBand,x),middle=x-bass-treble;
@@ -231,11 +238,11 @@ public:
         // Independent implementation using existing LabSound and DaisySP kernels;
         // no EngineX source imported, no change to the clock or delay read ages.
         const float bandlimited=tick(dubFilter,tick(dubHighpass,previous));
-        constexpr float knee=.58f, span=.26f;
-        const float magnitude=std::abs(bandlimited);
-        const float filtered=magnitude<=knee?bandlimited:
-            std::copysign(knee+span*daisysp::SoftClip((magnitude-knee)/span),bandlimited);
-        const float feedback=previous+(filtered-previous)*modeDub;
+        // Preserve the exact 1700 Dub filter; Short/Long remain spectrally open.
+        // Soft-knee protection is shared but the three feedback gains differ.
+        const float filtered=softRegeneration(bandlimited);
+        const float open=softRegeneration(previous);
+        const float feedback=open+(filtered-open)*modeDub;
         if(division>=0 && division!=historyDivision){divisionPending=historyDivision>=0;historyDivision=division;}
         const float priorAge=feedbackHandoff.tapAge();
         feedbackHandoff.update(std::max(1.f,feedbackAge-1.f),mode);
@@ -679,7 +686,7 @@ int main(){
         const double eighth=energy(mode,3000,1,1,0,8,highOnly);
         assert(first>0 && eighth>0);
         const double ratio=eighth/first;
-        if(mode<2)assert(std::abs(ratio-std::pow(mode==0?.56:.79,7))<.005);
+        if(mode<2)assert(std::abs(ratio-std::pow(mode==0?.68:.84,7))<.005);
         std::cout<<"LONG_TAIL mode="<<mode<<" high_only="<<highOnly<<" eighth_ratio="<<ratio<<std::endl;
     }
     const int periods[]={1500,3000,6000,12000,18000,24000,48000,96000,192000,384000};
@@ -704,7 +711,7 @@ int main(){
             assert(std::abs(firstAmp-.24f)<.002f);
             assert(maxTail>.001f);
             if(mode<2){
-                const float expected=mode==0?.56f:.79f;
+                const float expected=mode==0?.68f:.84f;
                 assert(std::abs(second/firstAmp-expected)<.003f);
                 assert(std::abs(third/firstAmp-expected*expected)<.004f);
             }
