@@ -3956,9 +3956,6 @@ private class RotaryControl(
         private var downY=0f
         private var downV=initial
         private var dragged=false
-        private var previousAngle=0f
-        private fun angleAt(x:Float,y:Float):Float =
-            Math.toDegrees(atan2((y-rect.centerY()).toDouble(),(x-rect.centerX()).toDouble())).toFloat()
         private fun encoderMove(degrees:Float) {
             v=quantize(v+degrees*(maxV-minV)/1440f)
             changed(v);invalidate();refreshValueLabel()
@@ -4019,20 +4016,10 @@ private class RotaryControl(
             when(e.action){
                 MotionEvent.ACTION_DOWN->{
                     onStart();downY=e.y;downV=v;dragged=false
-                    if(continuousEncoder)previousAngle=angleAt(e.x,e.y)
                     parent?.requestDisallowInterceptTouchEvent(true)
                     return true
                 }
                 MotionEvent.ACTION_MOVE->{
-                    if(continuousEncoder){
-                        val angle=angleAt(e.x,e.y)
-                        var deltaAngle=angle-previousAngle
-                        if(deltaAngle>180f)deltaAngle-=360f
-                        if(deltaAngle< -180f)deltaAngle+=360f
-                        previousAngle=angle
-                        if(abs(deltaAngle)>.05f){dragged=true;encoderMove(deltaAngle)}
-                        return true
-                    }
                     val delta=downY-e.y
                     if(abs(delta)>dp(if(step>0f)1f else 4f)) dragged=true
                     if(dragged){
@@ -4041,7 +4028,7 @@ private class RotaryControl(
                     }
                     return true
                 }
-                MotionEvent.ACTION_UP->{if(!dragged&&!continuousEncoder)updateFromPoint(e.x,e.y);onEnd();performClick();return true}
+                MotionEvent.ACTION_UP->{if(!dragged)updateFromPoint(e.x,e.y);onEnd();performClick();return true}
                 MotionEvent.ACTION_CANCEL->{onEnd();return true}
             }
             return true
