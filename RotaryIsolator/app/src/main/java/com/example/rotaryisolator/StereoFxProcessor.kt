@@ -1720,13 +1720,17 @@ internal class NativeFxTiming(private val sampleRate: Int, private val continuou
                 delayTargetStableSamples =
                     (delayTargetStableSamples + count).coerceAtMost(delayTargetStabilitySamples)
             }
-            // Manual encoder is responsive during movement; each installed tap
-            // still completes its stationary crossfade before the next change.
-            val intervalChanged = ((continuousTime && delayManualMode) || delayTargetStableSamples >= delayTargetStabilitySamples) &&
-                abs(targetDelaySamples - delayTransitionToSamples) > targetJitterSamples
-            // Long-beat phase changes use two stationary audible taps as well.
-            // Never slew a read pointer through recorded music.
-            val longPhaseChanged = causalLongBeat &&
+            // Manual TIME and its phase projection must be installed together.
+            // Coalesce rapid knob events, rather than starting a new wet crossfade
+            // on each audio block. Preserve the established BEAT debounce.
+            val manualEncoder = continuousTime && delayManualMode
+            val stableRequired = if (manualEncoder) (sampleRate * .035f).toInt().coerceAtLeast(1)
+                                 else delayTargetStabilitySamples
+            val intervalPending = abs(targetDelaySamples - delayTransitionToSamples) > targetJitterSamples
+            val intervalChanged = delayTargetStableSamples >= stableRequired && intervalPending
+            // A wrapped phase value for the requested interval is not valid for
+            // the old installed interval. Hold both until the interval settles.
+            val longPhaseChanged = causalLongBeat && (!manualEncoder || !intervalPending || intervalChanged) &&
                 abs(targetFxPhaseOffsetSamples - smoothedFxPhaseOffsetSamples) >= 4f
             if (!delayDivisionSwitch && (intervalChanged || longPhaseChanged)) {
                 delayTransitionFromSamples = delayTransitionToSamples
