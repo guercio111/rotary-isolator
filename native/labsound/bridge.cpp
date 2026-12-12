@@ -115,7 +115,9 @@ inline float softRegeneration(float x){
     return a<=knee?x:std::copysign(knee+span*daisysp::SoftClip((a-knee)/span),x);
 }
 // Mild non-resonant feedback damping, never applied to the direct first repeat.
-inline float loopDampingAmount(int mode){return mode==0?.14f:(mode==1?.22f:.10f);}
+// 1713 cleanup A/B: modest extra non-resonant HF damping in the loop
+// only. Same unity DC, cutoff, first-repeat gain, tap ages and regeneration.
+inline float loopDampingAmount(int mode){return mode==0?.19f:(mode==1?.28f:.14f);}
 inline float loopDampingCoefficient(float rate){return 1.f-std::exp(-6.28318530718f*2600.f/rate);}
 inline float clamp(float x,float lo,float hi){return std::max(lo,std::min(x,hi));}
 // Manual-only balance: suppress dense short echoes, increase slow tail
@@ -744,6 +746,26 @@ int main(){
         const double longTail=energy(1,1000,1,1,0,4,highOnly)/energy(1,1000,1,1,0,1,highOnly);
         assert(shortTail>.2 && longTail>shortTail*1.35 && longTail<1);
         std::cout<<"SHORT_LONG_VOICING high_only="<<highOnly<<" short_tail="<<shortTail<<" long_tail="<<longTail<<std::endl;
+    }
+    // Quantify the change against the 1713 one-pole loop response.
+    // More attenuation of repeated upper-band content, essentially unchanged
+    // low-frequency loop gain. Existing real impulse and band-mask tests below
+    // continue checking the native processing path and original tap timing.
+    for(int mode=0;mode<3;++mode){
+        const double a=frequalizer::loopDampingCoefficient(48000),q=1-a;
+        auto magnitude=[&](double hz,double d){
+            const double w=6.283185307179586*hz/48000;
+            const double den=1-2*q*std::cos(w)+q*q;
+            const double re=1-d+d*a*(1-q*std::cos(w))/den;
+            const double im=-d*a*q*std::sin(w)/den;
+            return std::sqrt(re*re+im*im);
+        };
+        const double old=mode==0?.14:(mode==1?.22:.10);
+        const double now=frequalizer::loopDampingAmount(mode);
+        const double low=magnitude(500,now)/magnitude(500,old);
+        const double high=magnitude(6500,now)/magnitude(6500,old);
+        assert(low>.99 && low<=1.000001 && high<.98 && high>.90);
+        std::cout<<"CLEAN_1713 mode="<<mode<<" low_ratio="<<low<<" high_ratio="<<high<<std::endl;
     }
     // Quiet tails retain the full requested gain, without dynamic reduction.
     // Count eight consecutive non-overlapping burst windows for all three FX.
