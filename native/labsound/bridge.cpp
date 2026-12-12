@@ -124,6 +124,12 @@ inline float smoothRange(float x,float lo,float hi){
     const float t=clamp((x-lo)/(hi-lo),0.f,1.f);
     return t*t*(3.f-2.f*t);
 }
+// Extend the proven 1705 non-resonant damping only to the boosted manual
+// return. Leave the low-frequency loop gain, first repeat and BEAT path intact.
+inline float manualDampingAmount(int mode,float seconds,float fb){
+    const float extra=.06f+.07f*smoothRange(seconds,.30f,1.50f);
+    return loopDampingAmount(mode)+extra*smoothRange(fb,0.f,.85f);
+}
 inline float manualFeedbackMax(int mode,float seconds){
     const float base=mode==0?.68f:(mode==1?.84f:.89f);
     const float fast=1.f-smoothRange(seconds,.020f,.180f);
@@ -268,7 +274,8 @@ public:
         const float filtered=softRegeneration(bandlimited);
         const float open=softRegeneration(previous);
         const float rawFeedback=open+(filtered-open)*modeDub;
-        loopDamping+=(loopDampingAmount(mode)-loopDamping)*alpha;
+        const float dampingTarget=manual?manualDampingAmount(mode,periodSeconds,fb):loopDampingAmount(mode);
+        loopDamping+=(dampingTarget-loopDamping)*alpha;
         if(!active || fb<=0.f || tail)loopLow=0.f;
         else loopLow+=loopAlpha*(rawFeedback-loopLow);
         const float feedback=rawFeedback+loopDamping*(loopLow-rawFeedback);
@@ -725,6 +732,32 @@ int main(){
             assert(std::abs(ratio-expected)<.008);
         }
         std::cout<<"LONG_TAIL mode="<<mode<<" high_only="<<highOnly<<" eighth_ratio="<<ratio<<std::endl;
+    }
+    // At 250 ms the manual and BEAT loop gains/return gains are equal.
+    // Compare their actual second-repeat energy at low and high frequencies;
+    // preserve first-repeat energy, and keep low-frequency decay essentially intact.
+    for(int mode=0;mode<3;++mode){
+        auto tailEnergy=[&](float hz,bool manual,int repeat){
+            constexpr int sr=48000,period=12000,burst=2048;
+            Channel c(sr);
+            auto run=[&](float x){return c.process(x,period,period,1,period,true,mode,1,1,0,true,true,true,manual?10:4);};
+            for(int i=0;i<sr;++i)run(0);
+            double sum=0;
+            for(int i=0;i<repeat*period+burst+512;++i){
+                const float x=i<burst?float(.15*std::sin(6.283185307179586*hz*i/sr)*std::pow(std::sin(3.141592653589793*i/burst),2)):0.f;
+                const float y=run(x);
+                assert(std::isfinite(y));
+                if(i>=repeat*period)sum+=double(y)*y;
+            }
+            return std::sqrt(sum);
+        };
+        const double first=tailEnergy(3000,true,1)/tailEnergy(3000,false,1);
+        const double low=tailEnergy(500,true,2)/tailEnergy(500,false,2);
+        const double high=tailEnergy(6500,true,2)/tailEnergy(6500,false,2);
+        assert(std::abs(first-1)<.002);
+        assert(low>.98 && low<1.005);
+        assert(high<.98 && high>.85);
+        std::cout<<"MANUAL_CLEAN mode="<<mode<<" first_ratio="<<first<<" low_ratio="<<low<<" high_ratio="<<high<<std::endl;
     }
     // Manual balance on the actual native channel at three periods.
     // Beat path retains its exact original impulse timing tests below.
