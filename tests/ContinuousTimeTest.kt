@@ -10,7 +10,7 @@ fun main() {
         check(abs(r.milliseconds(r.percent(ms))-ms)<.02f)
     }
     for(mode in 0..2) {
-        val timing=NativeFxTiming(48000)
+        val timing=NativeFxTiming(48000, continuousTime = true)
         val trace=RawTapTrace(256)
         for(ms in listOf(20f,47f,500f,1234f,8000f,16000f,24000f,93f)) {
             repeat(20) { timing.render(trace,256,120f,2,true,ms,mode,0f,0f,false) }

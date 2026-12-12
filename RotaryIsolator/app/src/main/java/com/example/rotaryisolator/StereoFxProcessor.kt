@@ -7,7 +7,7 @@ internal class StereoFxProcessor(private val sampleRate: Int, private val blockF
     // Legacy processors are retained only for explicitly selected A/B diagnostics.
     private val left by lazy { SchroederReverb(sampleRate, sendToneV10 = !restored1506Audio, historicalSelectableSend = historicalSelectableSend, historicalVoicing1174 = historicalVoicing1174, isolateHistoricalMemory = isolateHistoricalMemory, restored1506Audio = restored1506Audio) }
     private val right by lazy { SchroederReverb(sampleRate, sendToneV10 = !restored1506Audio, historicalSelectableSend = historicalSelectableSend, historicalVoicing1174 = historicalVoicing1174, isolateHistoricalMemory = isolateHistoricalMemory, restored1506Audio = restored1506Audio) }
-    private val nativeTiming=NativeFxTiming(sampleRate)
+    private val nativeTiming=NativeFxTiming(sampleRate, continuousTime = true)
     private val nativeReverbL by lazy { NativeReverbOnly(sampleRate) }
     private val nativeReverbR by lazy { NativeReverbOnly(sampleRate) }
     private val reset = AtomicBoolean(false)
@@ -1572,7 +1572,7 @@ internal object ContinuousTimeRange {
         (100.0 * kotlin.math.ln((ms.coerceIn(MIN_MS,MAX_MS)/MIN_MS).toDouble())/span).toFloat().coerceIn(0f,100f)
 }
 
-internal class NativeFxTiming(private val sampleRate: Int) {
+internal class NativeFxTiming(private val sampleRate: Int, private val continuousTime: Boolean = false) {
     private val capacity = sampleRate * 34
     private val beats = floatArrayOf(1f/16f,1f/8f,1f/4f,1f/2f,3f/4f,1f,2f,4f,8f,16f)
     private var smoothedFxPhaseOffsetSamples = 0f
@@ -1604,12 +1604,14 @@ internal class NativeFxTiming(private val sampleRate: Int) {
         // Output-latency phase correction is expressed in the selected FX
         // cycle for every division. Wrap to the nearest equivalent phase rather
         // than clamping long subdivisions or leaving short ones uncorrected.
-        val fxPhasePeriodMs = if (delayManualMode) delayManualTimeMs.coerceIn(ContinuousTimeRange.MIN_MS, ContinuousTimeRange.MAX_MS) else beatPeriodMs * beatFraction
+        val manualMin = if (continuousTime) ContinuousTimeRange.MIN_MS else 30f
+        val manualMax = if (continuousTime) ContinuousTimeRange.MAX_MS else if (mode == 0) 500f else 8000f
+        val fxPhasePeriodMs = if (delayManualMode) delayManualTimeMs.coerceIn(manualMin, manualMax) else beatPeriodMs * beatFraction
         var divisionSyncOffsetMs = delaySyncOffsetMs % fxPhasePeriodMs
         if (divisionSyncOffsetMs > fxPhasePeriodMs * 0.5f) divisionSyncOffsetMs -= fxPhasePeriodMs
         if (divisionSyncOffsetMs < -fxPhasePeriodMs * 0.5f) divisionSyncOffsetMs += fxPhasePeriodMs
         val requestedDelayMs = if (delayManualMode) {
-            delayManualTimeMs.coerceIn(ContinuousTimeRange.MIN_MS, ContinuousTimeRange.MAX_MS)
+            delayManualTimeMs.coerceIn(manualMin, manualMax)
         } else {
             beatPeriodMs * beatFraction + divisionSyncOffsetMs
         }
@@ -1634,7 +1636,7 @@ internal class NativeFxTiming(private val sampleRate: Int) {
                     sampleRate * maximumHandoffMs / 1000f)
                 .toInt().coerceAtLeast(1)
         }
-        val causalLongBeat = delayManualMode || delayDivision >= 5
+        val causalLongBeat = (continuousTime && delayManualMode) || (!delayManualMode && delayDivision >= 5)
         val boundedPhaseMs = if (causalLongBeat) {
             fxPhaseOffsetMs.coerceIn(
                 1000f / sampleRate - requestedDelayMs,
@@ -1709,7 +1711,7 @@ internal class NativeFxTiming(private val sampleRate: Int) {
             }
             // Manual encoder is responsive during movement; each installed tap
             // still completes its stationary crossfade before the next change.
-            val intervalChanged = (delayManualMode || delayTargetStableSamples >= delayTargetStabilitySamples) &&
+            val intervalChanged = ((continuousTime && delayManualMode) || delayTargetStableSamples >= delayTargetStabilitySamples) &&
                 abs(targetDelaySamples - delayTransitionToSamples) > targetJitterSamples
             // Long-beat phase changes use two stationary audible taps as well.
             // Never slew a read pointer through recorded music.
