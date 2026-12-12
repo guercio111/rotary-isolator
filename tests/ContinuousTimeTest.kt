@@ -9,6 +9,9 @@ fun main() {
     for (ms in listOf(20f,31.25f,500f,1000f,2000f,4000f,8000f,16000f,24000f)) {
         check(abs(r.milliseconds(r.percent(ms))-ms)<.02f)
     }
+    check(abs(r.percent(500f)-40f)<.001f)
+    check(abs(r.percent(4000f)-85f)<.001f)
+    for (p in 0..999) check(r.milliseconds(p/10f)<r.milliseconds((p+1)/10f))
     for(mode in 0..2) {
         val timing=NativeFxTiming(48000, continuousTime = true)
         val trace=RawTapTrace(256)

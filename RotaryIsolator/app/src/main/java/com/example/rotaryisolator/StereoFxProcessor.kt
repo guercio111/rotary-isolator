@@ -1565,11 +1565,22 @@ internal object LabSoundNative {
 internal object ContinuousTimeRange {
     const val MIN_MS = 20f
     const val MAX_MS = 24000f
-    private val span = kotlin.math.ln((MAX_MS / MIN_MS).toDouble())
-    fun milliseconds(percent:Float):Float =
-        (MIN_MS * kotlin.math.exp(span * percent.coerceIn(0f,100f)/100.0)).toFloat().coerceIn(MIN_MS,MAX_MS)
-    fun percent(ms:Float):Float =
-        (100.0 * kotlin.math.ln((ms.coerceIn(MIN_MS,MAX_MS)/MIN_MS).toDouble())/span).toFloat().coerceIn(0f,100f)
+    // More physical encoder travel for the useful slow range (0.5–4 s).
+    // Piecewise log interpolation is continuous at the knots, not quantized.
+    private val times = floatArrayOf(MIN_MS,125f,500f,4000f,MAX_MS)
+    private val positions = floatArrayOf(0f,20f,40f,85f,100f)
+    fun milliseconds(percent:Float):Float {
+        val p=percent.coerceIn(0f,100f)
+        val i=(0..3).first { p<=positions[it+1] }
+        val f=(p-positions[i])/(positions[i+1]-positions[i])
+        return (times[i]*kotlin.math.exp(kotlin.math.ln((times[i+1]/times[i]).toDouble())*f)).toFloat().coerceIn(MIN_MS,MAX_MS)
+    }
+    fun percent(ms:Float):Float {
+        val m=ms.coerceIn(MIN_MS,MAX_MS)
+        val i=(0..3).first { m<=times[it+1] }
+        val f=kotlin.math.ln((m/times[i]).toDouble())/kotlin.math.ln((times[i+1]/times[i]).toDouble())
+        return (positions[i]+(positions[i+1]-positions[i])*f).toFloat().coerceIn(0f,100f)
+    }
 }
 
 internal class NativeFxTiming(private val sampleRate: Int, private val continuousTime: Boolean = false) {

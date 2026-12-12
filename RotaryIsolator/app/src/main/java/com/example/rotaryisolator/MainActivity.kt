@@ -419,8 +419,11 @@ class MainActivity : Activity() {
             putBoolean("auto_bpm_enabled", false)
         }.apply()
         delayManualMode = prefs.getBoolean("dub_delay_manual_mode", false)
-        delayManualTimePercent = if (prefs.contains("dub_delay_continuous_time_percent")) {
-            prefs.getFloat("dub_delay_continuous_time_percent", 50f).coerceIn(0f,100f)
+        delayManualTimePercent = if (prefs.contains("dub_delay_balanced_time_percent")) {
+            prefs.getFloat("dub_delay_balanced_time_percent", 50f).coerceIn(0f,100f)
+        } else if (prefs.contains("dub_delay_continuous_time_percent")) {
+            val prior = prefs.getFloat("dub_delay_continuous_time_percent", 50f).coerceIn(0f,100f)
+            ContinuousTimeRange.percent(20f * (24000f / 20f).pow(prior / 100f))
         } else {
             val oldPercent = prefs.getFloat("dub_delay_manual_time_percent", 50f).coerceIn(0f,100f)
             val oldMax = if (prefs.getInt("dub_delay_mode", 2) == 0) 500f else 8000f
@@ -828,7 +831,7 @@ class MainActivity : Activity() {
             .putInt("color_eq",colorEq).putInt("color_iso",colorIso).putInt("color_filters",colorFilters).putInt("color_master",colorMaster).putInt("color_reverb",colorReverb).putInt("color_delay",colorDelay).putInt("color_buttons",colorButtons).putInt("color_background",colorBackground).putInt("color_titles",colorTitles).putInt("color_options",colorOptions)
             .putBoolean("eq_on",eqOn).putBoolean("iso_on",isoOn).putBoolean("filters_on",filtersOn).putFloat("gain",gain).putFloat("ui_scale",uiScale)
             .putBoolean("default_settings_on_start",defaultSettingsOnStart)
-            .putBoolean("reverb_on",reverbOn).putInt("reverb_fade_ms",reverbFadeMs).putInt("reverb_mix",reverbMix).putInt("reverb_size_t2",reverbSize).putInt("reverb_beat_percent",reverbBeatPercent).putInt("reverb_feedback",reverbFeedbackPercent).putInt("reverb_color",reverbColorPercent).putInt("reverb_hp_hz",reverbHpHz).putInt("reverb_lp_hz",reverbLpHz).putInt("reverb_delay_mix",delayMix).putInt("beat_fx_delay_feedback",delayFeedbackPercent).putInt("beat_fx_send_tone_v10",delayTonePercent).putInt("beat_fx_historical_bands",historicalFxBands).putBoolean("reverb_low_enabled",reverbLowEnabled).putBoolean("reverb_mid_enabled",reverbMidEnabled).putBoolean("reverb_high_enabled",reverbHighEnabled).putFloat("reverb_delay_bpm",delayBpm).putFloat("reverb_delay_tap_bpm",delayTapBpm).putFloat("reverb_delay_bpm_correction",delayBpmCorrection).putBoolean("auto_bpm_enabled",autoBpmEnabled).putBoolean("dub_delay_on",delayOn).putInt("dub_delay_fade_ms",delayFadeMs).putInt("dub_delay_division",delayDivision).putInt("dub_delay_mode",delayMode).putInt("beat_fx_selected",selectedBeatFx).putBoolean("dub_delay_manual_mode",delayManualMode).putFloat("dub_delay_continuous_time_percent",delayManualTimePercent)
+            .putBoolean("reverb_on",reverbOn).putInt("reverb_fade_ms",reverbFadeMs).putInt("reverb_mix",reverbMix).putInt("reverb_size_t2",reverbSize).putInt("reverb_beat_percent",reverbBeatPercent).putInt("reverb_feedback",reverbFeedbackPercent).putInt("reverb_color",reverbColorPercent).putInt("reverb_hp_hz",reverbHpHz).putInt("reverb_lp_hz",reverbLpHz).putInt("reverb_delay_mix",delayMix).putInt("beat_fx_delay_feedback",delayFeedbackPercent).putInt("beat_fx_send_tone_v10",delayTonePercent).putInt("beat_fx_historical_bands",historicalFxBands).putBoolean("reverb_low_enabled",reverbLowEnabled).putBoolean("reverb_mid_enabled",reverbMidEnabled).putBoolean("reverb_high_enabled",reverbHighEnabled).putFloat("reverb_delay_bpm",delayBpm).putFloat("reverb_delay_tap_bpm",delayTapBpm).putFloat("reverb_delay_bpm_correction",delayBpmCorrection).putBoolean("auto_bpm_enabled",autoBpmEnabled).putBoolean("dub_delay_on",delayOn).putInt("dub_delay_fade_ms",delayFadeMs).putInt("dub_delay_division",delayDivision).putInt("dub_delay_mode",delayMode).putInt("beat_fx_selected",selectedBeatFx).putBoolean("dub_delay_manual_mode",delayManualMode).putFloat("dub_delay_balanced_time_percent",delayManualTimePercent)
             .apply {
                 for(i in 0..2){putFloat("eq_$i",eq[i]);putFloat("iso_$i",iso[i])}
                 putFloat("eq_3",eq[3]).putBoolean("eq_double_mid",eqDoubleMid)
@@ -3917,7 +3920,6 @@ private class RotaryControl(
     private val continuousEncoder:Boolean = false
 ):android.widget.FrameLayout(context), FreeLayoutVisualBoundsProvider {
     private var v=initial
-    private var encoderAngle=initial*14.4f
     private val density get()=resources.displayMetrics.density
     private val layoutScale:Float get() {
         val cfg=resources.configuration
@@ -3958,7 +3960,6 @@ private class RotaryControl(
         private fun angleAt(x:Float,y:Float):Float =
             Math.toDegrees(atan2((y-rect.centerY()).toDouble(),(x-rect.centerX()).toDouble())).toFloat()
         private fun encoderMove(degrees:Float) {
-            encoderAngle=(encoderAngle+degrees)%360f
             v=quantize(v+degrees*(maxV-minV)/1440f)
             changed(v);invalidate();refreshValueLabel()
         }
@@ -3972,9 +3973,9 @@ private class RotaryControl(
             val r=rect;val cx=r.centerX();val cy=r.centerY();val rad=r.width()/2f
             val arc=RectF(cx-rad+dp(5f),cy-rad+dp(5f),cx+rad-dp(5f),cy+rad-dp(5f))
             p.style=Paint.Style.STROKE;p.strokeWidth=dp(6f);p.strokeCap=Paint.Cap.ROUND;p.color=0xFF454B55.toInt()
-            if(continuousEncoder)c.drawOval(arc,p) else c.drawArc(arc,135f,270f,false,p)
+            c.drawArc(arc,135f,270f,false,p)
             for(i in 0..20){
-                val a=Math.toRadians(if(continuousEncoder) i*360.0/21.0 else 135.0+i*270.0/20.0)
+                val a=Math.toRadians((135.0+i*270.0/20.0))
                 val inner=rad*if(i%5==0) .78f else .84f
                 val outer=rad*.98f
                 p.color=if(i%5==0)accent else 0xFF9AA2AE.toInt()
@@ -3991,9 +3992,9 @@ private class RotaryControl(
                 else (0.5f+0.5f*v/maxV.coerceAtLeast(0.0001f)).coerceIn(0.5f,1f)
             } else ((v-minV)/(maxV-minV)).coerceIn(0f,1f)
             p.color=accent;p.strokeWidth=dp(6f)
-            if(!continuousEncoder)c.drawArc(arc,135f,270f*n,false,p)
+            c.drawArc(arc,135f,270f*n,false,p)
             p.style=Paint.Style.FILL;p.color=0xFF292E36.toInt();c.drawCircle(cx,cy,rad*.70f,p)
-            val a=Math.toRadians(if(continuousEncoder) encoderAngle.toDouble() else (135+270*n).toDouble())
+            val a=Math.toRadians((135+270*n).toDouble())
             p.color=Color.WHITE;p.strokeWidth=dp(3f)
             c.drawLine(cx,cy,cx+cos(a).toFloat()*rad*.52f,cy+sin(a).toFloat()*rad*.52f,p)
         }
@@ -4094,7 +4095,6 @@ private class RotaryControl(
     private fun refreshValueLabel(){ valueLabel.text=valueText() }
     fun setValueExternally(value:Float) {
         v = if(step<=0f) value.coerceIn(minV,maxV) else (minV+((value-minV)/step).roundToInt()*step).coerceIn(minV,maxV)
-        if(continuousEncoder)encoderAngle=(v-minV)/(maxV-minV)*1440f
         dial.invalidate()
         refreshValueLabel()
     }

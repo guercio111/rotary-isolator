@@ -118,6 +118,22 @@ inline float softRegeneration(float x){
 inline float loopDampingAmount(int mode){return mode==0?.14f:(mode==1?.22f:.10f);}
 inline float loopDampingCoefficient(float rate){return 1.f-std::exp(-6.28318530718f*2600.f/rate);}
 inline float clamp(float x,float lo,float hi){return std::max(lo,std::min(x,hi));}
+// Manual-only balance: suppress dense short echoes, increase slow tail
+// audibility without moving a tap or increasing regeneration above unity.
+inline float smoothRange(float x,float lo,float hi){
+    const float t=clamp((x-lo)/(hi-lo),0.f,1.f);
+    return t*t*(3.f-2.f*t);
+}
+inline float manualFeedbackMax(int mode,float seconds){
+    const float base=mode==0?.68f:(mode==1?.84f:.89f);
+    const float fast=1.f-smoothRange(seconds,.020f,.180f);
+    const float slow=smoothRange(seconds,.30f,1.50f);
+    const float top=mode==0?.83f:(mode==1?.90f:.93f);
+    return base*(1.f-.24f*fast)+(top-base)*slow;
+}
+inline float manualWetScale(float seconds){
+    return 1.f-.12f*(1.f-smoothRange(seconds,.020f,.180f))+.27f*smoothRange(seconds,.30f,1.50f);
+}
 // The retired tail must fade in from its first valid sample, not from
 // the earlier retirement timestamp. A partially filled history otherwise
 // becomes audible at full gain after a rapid division switch.
@@ -185,7 +201,7 @@ class Channel {
     float previous=0,wet=0,regen=0,modeDub=0,l=1,m=1,h=1,toneDb=0;
     float alpha,bandAlpha,peakRelease;
     float sendPeak=0.f,feedbackPeak=0.f;
-    float loopLow=0.f,loopDamping=0.f,loopAlpha=0.f;
+    float loopLow=0.f,loopDamping=0.f,loopAlpha=0.f,manualWet=1.f;
     int tail=0,fadeLength,coeffFrames=0;
     bool started=false;
     static float tick(lab::Biquad& filter,float x){float y=0;filter.process(&x,&y,1);return y;}
@@ -211,7 +227,7 @@ public:
         outgoingFrames=outgoingValid=0;outgoingAge=0.f;
         historyFrames=0;wasActive=false;historyDivision=-1;divisionPending=false;historyFade=0.f;
         lowBand.reset();upperBand.reset();highBand.reset();dubFilter.reset();dubHighpass.reset();toneLow.reset();toneHigh.reset();
-        previous=wet=regen=modeDub=toneDb=sendPeak=feedbackPeak=loopLow=loopDamping=0;l=m=h=1;tail=coeffFrames=0;started=false;
+        manualWet=1.f;previous=wet=regen=modeDub=toneDb=sendPeak=feedbackPeak=loopLow=loopDamping=0;l=m=h=1;tail=coeffFrames=0;started=false;
     }
     void reset(){if(started && !tail)tail=fadeLength;}
 #ifdef LABSOUND_HOST_TEST
@@ -227,7 +243,11 @@ public:
         if(!started){started=true;modeDub=mode==2?1.f:0.f;loopDamping=loopDampingAmount(mode);}
         if(!enabled&&!tail)reset();
         // Feedback-only A/B: raise maximum regeneration; preserve curve, timing, routing and safety.
-        const float target=(mode==0?.68f:(mode==1?.84f:.89f))*std::pow(clamp(fb,0,1),.65f);
+        const bool manual=division==10;
+        const float periodSeconds=feedbackAge/rate;
+        const float maxRegen=manual?manualFeedbackMax(mode,periodSeconds):(mode==0?.68f:(mode==1?.84f:.89f));
+        const float target=maxRegen*std::pow(clamp(fb,0,1),.65f);
+        manualWet+=((manual?manualWetScale(periodSeconds):1.f)-manualWet)*alpha;
         regen+=((active?target:0.f)-regen)*alpha;modeDub+=((mode==2?1.f:0.f)-modeDub)*alpha;wet+=((active&&!tail?std::pow(clamp(mix,0,1),.65f):0.f)-wet)*alpha;
         l+=((lo?1.f:0.f)-l)*bandAlpha;m+=((mi?1.f:0.f)-m)*bandAlpha;h+=((hi?1.f:0.f)-h)*bandAlpha;
         const float bass=tick(lowBand,x),treble=tick(highBand,x),middle=x-bass-treble;
@@ -322,7 +342,7 @@ public:
         }
         const float colored=tick(toneHigh,tick(toneLow,delayed));
         const float fade=tail?float(tail)/fadeLength:1.f;
-        const float y=wetDeclick.process(colored*wet*fade,retiring);
+        const float y=wetDeclick.process(colored*wet*fade*manualWet,retiring);
         if(tail && --tail==0)clear();
         return std::isfinite(y)?y:0.f;
     }
@@ -705,6 +725,29 @@ int main(){
             assert(std::abs(ratio-expected)<.008);
         }
         std::cout<<"LONG_TAIL mode="<<mode<<" high_only="<<highOnly<<" eighth_ratio="<<ratio<<std::endl;
+    }
+    // Manual balance on the actual native channel at three periods.
+    // Beat path retains its exact original impulse timing tests below.
+    for(int mode=0;mode<3;++mode){
+        float first[3]={},second[3]={};
+        const int manualPeriods[]={960,12000,72000};
+        for(int j=0;j<3;++j){
+            const int period=manualPeriods[j];
+            Channel c(48000);
+            auto run=[&](float x){return c.process(x,period,period,1,period,true,mode,1,1,0,true,true,true,10);};
+            for(int i=0;i<48000;++i)run(0);
+            for(int i=0;i<2*period+128;++i){
+                float y=run(i==0?.25f:0.f);
+                assert(std::isfinite(y));
+                if(i<period)assert(std::abs(y)<1e-6f);
+                if(i>=period&&i<period+128)first[j]=std::max(first[j],std::abs(y));
+                if(i>=2*period&&i<2*period+128)second[j]=std::max(second[j],std::abs(y));
+            }
+        }
+        assert(first[0]<first[1] && first[1]<first[2]);
+        assert(second[0]<second[1] && second[1]<second[2]);
+        assert(second[2]<first[2]);
+        std::cout<<"MANUAL_BALANCE mode="<<mode<<" short="<<second[0]<<" mid="<<second[1]<<" slow="<<second[2]<<std::endl;
     }
     const int periods[]={1500,3000,6000,12000,18000,24000,48000,96000,192000,384000};
     for(int mode=0;mode<3;++mode){
