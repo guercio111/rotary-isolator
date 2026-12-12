@@ -115,7 +115,7 @@ internal class StereoFxProcessor(private val sampleRate: Int, private val blockF
             for(i in 0 until count){output[2*i]=wl[i];output[2*i+1]=wr[i]}
             if(delayEnabled || labHandle!=0L){
                 if(labHandle==0L)labHandle=LabSoundNative.create(sampleRate)
-                LabSoundNative.render(labHandle,input,output,count,rawTrace.old,rawTrace.next,rawTrace.blend,rawTrace.feedbackNext,delayEnabled,delayMode,delayMixPercent,delayFeedbackPercent,delayTonePercent,fxLowEnabled,fxMidEnabled,fxHighEnabled,fresh,nativeTiming.installedDivision())
+                LabSoundNative.render(labHandle,input,output,count,rawTrace.old,rawTrace.next,rawTrace.blend,rawTrace.feedbackNext,delayEnabled,delayMode,delayMixPercent,delayFeedbackPercent,delayTonePercent,fxLowEnabled,fxMidEnabled,fxHighEnabled,fresh,if(delayManualMode) 10 else nativeTiming.installedDivision())
             }
             rawPeak=0f
             for(i in 0 until count*2)rawPeak=maxOf(rawPeak,abs(output[i].toInt())/32768f)
@@ -1562,6 +1562,16 @@ internal object LabSoundNative {
 }
 
 // Native route: only established phase arithmetic; no PCM, filters or echo buffers.
+internal object ContinuousTimeRange {
+    const val MIN_MS = 20f
+    const val MAX_MS = 24000f
+    private val span = kotlin.math.ln((MAX_MS / MIN_MS).toDouble())
+    fun milliseconds(percent:Float):Float =
+        (MIN_MS * kotlin.math.exp(span * percent.coerceIn(0f,100f)/100.0)).toFloat().coerceIn(MIN_MS,MAX_MS)
+    fun percent(ms:Float):Float =
+        (100.0 * kotlin.math.ln((ms.coerceIn(MIN_MS,MAX_MS)/MIN_MS).toDouble())/span).toFloat().coerceIn(0f,100f)
+}
+
 internal class NativeFxTiming(private val sampleRate: Int) {
     private val capacity = sampleRate * 34
     private val beats = floatArrayOf(1f/16f,1f/8f,1f/4f,1f/2f,3f/4f,1f,2f,4f,8f,16f)
@@ -1594,15 +1604,12 @@ internal class NativeFxTiming(private val sampleRate: Int) {
         // Output-latency phase correction is expressed in the selected FX
         // cycle for every division. Wrap to the nearest equivalent phase rather
         // than clamping long subdivisions or leaving short ones uncorrected.
-        val fxPhasePeriodMs = if (delayManualMode) delayManualTimeMs.coerceIn(30f, if (mode == 0) 500f else 8000f) else beatPeriodMs * beatFraction
+        val fxPhasePeriodMs = if (delayManualMode) delayManualTimeMs.coerceIn(ContinuousTimeRange.MIN_MS, ContinuousTimeRange.MAX_MS) else beatPeriodMs * beatFraction
         var divisionSyncOffsetMs = delaySyncOffsetMs % fxPhasePeriodMs
         if (divisionSyncOffsetMs > fxPhasePeriodMs * 0.5f) divisionSyncOffsetMs -= fxPhasePeriodMs
         if (divisionSyncOffsetMs < -fxPhasePeriodMs * 0.5f) divisionSyncOffsetMs += fxPhasePeriodMs
         val requestedDelayMs = if (delayManualMode) {
-            // Manual SHORT DELAY is capped at 500 ms. The shared Beat division
-            // mode deliberately keeps the complete original 1/16..16 range.
-            val manualMaximumMs = if (mode == 0) 500f else 8000f
-            delayManualTimeMs.coerceIn(30f, manualMaximumMs)
+            delayManualTimeMs.coerceIn(ContinuousTimeRange.MIN_MS, ContinuousTimeRange.MAX_MS)
         } else {
             beatPeriodMs * beatFraction + divisionSyncOffsetMs
         }
@@ -1627,7 +1634,7 @@ internal class NativeFxTiming(private val sampleRate: Int) {
                     sampleRate * maximumHandoffMs / 1000f)
                 .toInt().coerceAtLeast(1)
         }
-        val causalLongBeat = !delayManualMode && delayDivision >= 5
+        val causalLongBeat = delayManualMode || delayDivision >= 5
         val boundedPhaseMs = if (causalLongBeat) {
             fxPhaseOffsetMs.coerceIn(
                 1000f / sampleRate - requestedDelayMs,
@@ -1700,7 +1707,9 @@ internal class NativeFxTiming(private val sampleRate: Int) {
                 delayTargetStableSamples =
                     (delayTargetStableSamples + count).coerceAtMost(delayTargetStabilitySamples)
             }
-            val intervalChanged = delayTargetStableSamples >= delayTargetStabilitySamples &&
+            // Manual encoder is responsive during movement; each installed tap
+            // still completes its stationary crossfade before the next change.
+            val intervalChanged = (delayManualMode || delayTargetStableSamples >= delayTargetStabilitySamples) &&
                 abs(targetDelaySamples - delayTransitionToSamples) > targetJitterSamples
             // Long-beat phase changes use two stationary audible taps as well.
             // Never slew a read pointer through recorded music.

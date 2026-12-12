@@ -224,6 +224,8 @@ jobs:
       - name: Verify independent stereo processing and frame accounting
         run: |
           kotlinc RotaryIsolator/app/src/main/java/com/example/rotaryisolator/SchroederReverb.kt RotaryIsolator/app/src/main/java/com/example/rotaryisolator/StereoFxProcessor.kt tests/StereoFxProcessorTest.kt -include-runtime -d /tmp/stereo-processor.jar
+          kotlinc RotaryIsolator/app/src/main/java/com/example/rotaryisolator/SchroederReverb.kt RotaryIsolator/app/src/main/java/com/example/rotaryisolator/StereoFxProcessor.kt tests/ContinuousTimeTest.kt -include-runtime -d /tmp/continuous-time.jar
+          java -jar /tmp/continuous-time.jar
           java -Xmx1g -jar /tmp/stereo-processor.jar
 
       - name: Verify historical selectable send only
