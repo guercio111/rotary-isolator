@@ -130,11 +130,20 @@ inline float manualDampingAmount(int mode,float seconds,float fb){
     const float extra=.06f+.07f*smoothRange(seconds,.30f,1.50f);
     return loopDampingAmount(mode)+extra*smoothRange(fb,0.f,.85f);
 }
+// Independent Short/Long voicing: retain unity through a larger linear
+// range, inspired by the EngineX unity-below-knee principle. The same .84
+// ceiling and peak guard remain; the established Dub branch is unchanged.
+inline float openDelayRegeneration(float x){
+    constexpr float knee=.70f,span=.14f;
+    const float a=std::abs(x);
+    return a<=knee?x:std::copysign(knee+span*daisysp::SoftClip((a-knee)/span),x);
+}
+inline float beatFeedbackMax(int mode){return mode==0?.72f:(mode==1?.87f:.89f);}
 inline float manualFeedbackMax(int mode,float seconds){
-    const float base=mode==0?.68f:(mode==1?.84f:.89f);
+    const float base=beatFeedbackMax(mode);
     const float fast=1.f-smoothRange(seconds,.020f,.180f);
     const float slow=smoothRange(seconds,.30f,1.50f);
-    const float top=mode==0?.83f:(mode==1?.90f:.93f);
+    const float top=mode==0?.85f:(mode==1?.92f:.93f);
     return base*(1.f-.24f*fast)+(top-base)*slow;
 }
 inline float manualWetScale(float seconds){
@@ -251,7 +260,7 @@ public:
         // Feedback-only A/B: raise maximum regeneration; preserve curve, timing, routing and safety.
         const bool manual=division==10;
         const float periodSeconds=feedbackAge/rate;
-        const float maxRegen=manual?manualFeedbackMax(mode,periodSeconds):(mode==0?.68f:(mode==1?.84f:.89f));
+        const float maxRegen=manual?manualFeedbackMax(mode,periodSeconds):beatFeedbackMax(mode);
         const float target=maxRegen*std::pow(clamp(fb,0,1),.65f);
         manualWet+=((manual?manualWetScale(periodSeconds):1.f)-manualWet)*alpha;
         regen+=((active?target:0.f)-regen)*alpha;modeDub+=((mode==2?1.f:0.f)-modeDub)*alpha;wet+=((active&&!tail?std::pow(clamp(mix,0,1),.65f):0.f)-wet)*alpha;
@@ -272,7 +281,7 @@ public:
         // Preserve the exact 1700 Dub filter; Short/Long remain spectrally open.
         // Soft-knee protection is shared but the three feedback gains differ.
         const float filtered=softRegeneration(bandlimited);
-        const float open=softRegeneration(previous);
+        const float open=openDelayRegeneration(previous);
         const float rawFeedback=open+(filtered-open)*modeDub;
         const float dampingTarget=manual?manualDampingAmount(mode,periodSeconds,fb):loopDampingAmount(mode);
         loopDamping+=(dampingTarget-loopDamping)*alpha;
@@ -715,6 +724,27 @@ int main(){
         assert(std::sqrt(residual/period)<.002); // stale regenerated history must not dominate reopened direct signal
         std::cout<<"REOPEN_HISTORY beat="<<beat<<" mode="<<mode<<" residual_rms="<<std::sqrt(residual/period)<<" reference_rms="<<std::sqrt(reference/period)<<" residual_peak="<<peak<<std::endl;
     }
+    // Keep an explicit independent check of the new calibrated gain targets.
+    // Dub retains its previous transfer and maximum, not the open-delay knee.
+    assert(frequalizer::beatFeedbackMax(0)==.72f);
+    assert(frequalizer::beatFeedbackMax(1)==.87f);
+    assert(frequalizer::beatFeedbackMax(2)==.89f);
+    assert(std::abs(frequalizer::manualFeedbackMax(0,2.f)-.85f)<1e-6f);
+    assert(std::abs(frequalizer::manualFeedbackMax(1,2.f)-.92f)<1e-6f);
+    assert(std::abs(frequalizer::manualFeedbackMax(2,2.f)-.93f)<1e-6f);
+    for(int i=0;i<=2000;++i){
+        float x=i*.001f;
+        float y=frequalizer::openDelayRegeneration(x);
+        assert(std::isfinite(y)&&y<=.840001f);
+        if(x<=.70f)assert(y==x);
+        assert(std::abs(frequalizer::openDelayRegeneration(-x)+y)<1e-6f);
+    }
+    for(bool highOnly:{false,true}){
+        const double shortTail=energy(0,1000,1,1,0,4,highOnly)/energy(0,1000,1,1,0,1,highOnly);
+        const double longTail=energy(1,1000,1,1,0,4,highOnly)/energy(1,1000,1,1,0,1,highOnly);
+        assert(shortTail>.2 && longTail>shortTail*1.35 && longTail<1);
+        std::cout<<"SHORT_LONG_VOICING high_only="<<highOnly<<" short_tail="<<shortTail<<" long_tail="<<longTail<<std::endl;
+    }
     // Quiet tails retain the full requested gain, without dynamic reduction.
     // Count eight consecutive non-overlapping burst windows for all three FX.
     for(int mode=0;mode<3;++mode)for(bool highOnly:{false,true}){
@@ -728,7 +758,7 @@ int main(){
             const double den=1-2*q*std::cos(w)+q*q;
             const double re=1-d+d*a*(1-q*std::cos(w))/den;
             const double im=-d*a*q*std::sin(w)/den;
-            const double expected=std::pow((mode==0?.68:.84)*std::sqrt(re*re+im*im),7);
+            const double expected=std::pow((mode==0?.72:.87)*std::sqrt(re*re+im*im),7);
             assert(std::abs(ratio-expected)<.008);
         }
         std::cout<<"LONG_TAIL mode="<<mode<<" high_only="<<highOnly<<" eighth_ratio="<<ratio<<std::endl;
@@ -804,7 +834,7 @@ int main(){
             assert(std::abs(firstAmp-.24f)<.002f);
             assert(maxTail>.001f);
             if(mode<2){
-                const float expected=(mode==0?.68f:.84f)*(1-frequalizer::loopDampingAmount(mode)*(1-frequalizer::loopDampingCoefficient(48000)));
+                const float expected=(mode==0?.72f:.87f)*(1-frequalizer::loopDampingAmount(mode)*(1-frequalizer::loopDampingCoefficient(48000)));
                 assert(std::abs(second/firstAmp-expected)<.003f);
                 assert(std::abs(third/firstAmp-expected*expected)<.004f);
             }
