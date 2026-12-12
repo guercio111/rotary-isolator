@@ -1567,15 +1567,29 @@ internal object ContinuousTimeRange {
     const val MAX_MS = 24000f
     // More physical encoder travel for the useful slow range (0.5–4 s).
     // Piecewise log interpolation is continuous at the knots, not quantized.
-    private val times = floatArrayOf(MIN_MS,125f,500f,4000f,MAX_MS)
-    private val positions = floatArrayOf(0f,20f,40f,85f,100f)
-    fun milliseconds(percent:Float):Float {
+    // Reference: deckbridge SendReturn documents 20–200 ms Short and
+    // 150–1200 ms Long as its own emulation ranges, not factory coefficients.
+    // Independent extended profiles: keep both endpoints, slow end and Dub
+    // unchanged; give distinct native-style operating zones more dial travel.
+    private val dubTimes = floatArrayOf(MIN_MS,125f,500f,4000f,MAX_MS)
+    private val dubPositions = floatArrayOf(0f,20f,40f,85f,100f)
+    private val shortTimes = floatArrayOf(MIN_MS,70f,200f,4000f,MAX_MS)
+    private val shortPositions = floatArrayOf(0f,20f,40f,85f,100f)
+    private val longTimes = floatArrayOf(MIN_MS,150f,1200f,4000f,MAX_MS)
+    private val longPositions = floatArrayOf(0f,20f,60f,85f,100f)
+    private fun timesFor(mode:Int)=when(mode){0->shortTimes;1->longTimes;else->dubTimes}
+    private fun positionsFor(mode:Int)=when(mode){0->shortPositions;1->longPositions;else->dubPositions}
+    fun milliseconds(percent:Float,mode:Int=2):Float {
+        val times=timesFor(mode)
+        val positions=positionsFor(mode)
         val p=percent.coerceIn(0f,100f)
         val i=(0..3).first { p<=positions[it+1] }
         val f=(p-positions[i])/(positions[i+1]-positions[i])
         return (times[i]*kotlin.math.exp(kotlin.math.ln((times[i+1]/times[i]).toDouble())*f)).toFloat().coerceIn(MIN_MS,MAX_MS)
     }
-    fun percent(ms:Float):Float {
+    fun percent(ms:Float,mode:Int=2):Float {
+        val times=timesFor(mode)
+        val positions=positionsFor(mode)
         val m=ms.coerceIn(MIN_MS,MAX_MS)
         val i=(0..3).first { m<=times[it+1] }
         val f=kotlin.math.ln((m/times[i]).toDouble())/kotlin.math.ln((times[i+1]/times[i]).toDouble())

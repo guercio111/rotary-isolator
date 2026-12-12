@@ -12,7 +12,18 @@ fun main() {
     check(abs(r.percent(500f)-40f)<.001f)
     check(abs(r.percent(4000f)-85f)<.001f)
     for (p in 0..999) check(r.milliseconds(p/10f)<r.milliseconds((p+1)/10f))
+    check(abs(r.milliseconds(40f,0)-200f)<.01f)
+    check(abs(r.milliseconds(20f,1)-150f)<.01f)
+    check(abs(r.milliseconds(60f,1)-1200f)<.01f)
     for(mode in 0..2) {
+        for(p in 0..999) check(r.milliseconds(p/10f,mode)<r.milliseconds((p+1)/10f,mode))
+        for(ms in listOf(20f,31.25f,150f,200f,500f,1200f,4000f,8000f,24000f)) {
+            check(abs(r.milliseconds(r.percent(ms,mode),mode)-ms)<.03f)
+            for(next in 0..2) {
+                val mapped=r.percent(r.milliseconds(r.percent(ms,mode),mode),next)
+                check(abs(r.milliseconds(mapped,next)-ms)<.05f)
+            }
+        }
         val timing=NativeFxTiming(48000, continuousTime = true)
         val trace=RawTapTrace(256)
         for(ms in listOf(20f,47f,500f,1234f,8000f,16000f,24000f,93f)) {

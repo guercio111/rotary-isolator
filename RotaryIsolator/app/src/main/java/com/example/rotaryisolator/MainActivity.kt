@@ -104,14 +104,14 @@ class MainActivity : Activity() {
     @Volatile private var delayDivision = 2 // V10 divisions: 1/16 .. 16 beats; default quarter note
     @Volatile private var delayManualMode = false
     @Volatile private var delayManualTimePercent = 50f
-    // Wide logarithmic encoder range for all three delay modes, within the
-    // existing 34-second native buffer. Never wrap the audible delay value.
+    // Mode-specific TIME resolution; retain the full 20 ms–24 s range.
+    // Beat timing never depends on the manual control mapping.
     private fun manualDelayTimeMs(mode: Int = delayMode, percent: Float = delayManualTimePercent): Float =
-        ContinuousTimeRange.milliseconds(percent)
+        ContinuousTimeRange.milliseconds(percent,mode)
     private fun timePercentForBeatDelayMs(milliseconds: Float): Float =
-        ContinuousTimeRange.percent(milliseconds)
+        ContinuousTimeRange.percent(milliseconds,delayMode)
     private fun timePercentForManualDelayMs(milliseconds: Float, mode: Int = delayMode): Float =
-        ContinuousTimeRange.percent(milliseconds)
+        ContinuousTimeRange.percent(milliseconds,mode)
     private fun manualDelayDivisionLabel(): String =
         String.format(java.util.Locale.US, "%.0f ms", if (delayManualMode) manualDelayTimeMs() else currentFxPeriodMs())
     @Volatile private var delayMode = 2 // 0 SHORT DELAY, 1 LONG DELAY, 2 DUB ECHO
@@ -419,18 +419,22 @@ class MainActivity : Activity() {
             putBoolean("auto_bpm_enabled", false)
         }.apply()
         delayManualMode = prefs.getBoolean("dub_delay_manual_mode", false)
-        delayManualTimePercent = if (prefs.contains("dub_delay_balanced_time_percent")) {
-            prefs.getFloat("dub_delay_balanced_time_percent", 50f).coerceIn(0f,100f)
+        val storedMode = prefs.getInt("dub_delay_mode", 2).coerceIn(0,2)
+        val restoredManualMs = if (prefs.contains("dub_delay_profile_time_ms")) {
+            prefs.getFloat("dub_delay_profile_time_ms", 500f)
+        } else if (prefs.contains("dub_delay_balanced_time_percent")) {
+            ContinuousTimeRange.milliseconds(prefs.getFloat("dub_delay_balanced_time_percent", 50f))
         } else if (prefs.contains("dub_delay_continuous_time_percent")) {
             val prior = prefs.getFloat("dub_delay_continuous_time_percent", 50f).coerceIn(0f,100f)
-            ContinuousTimeRange.percent(20f * (24000f / 20f).pow(prior / 100f))
+            20f * (24000f / 20f).pow(prior / 100f)
         } else {
             val oldPercent = prefs.getFloat("dub_delay_manual_time_percent", 50f).coerceIn(0f,100f)
             val oldMax = if (prefs.getInt("dub_delay_mode", 2) == 0) 500f else 8000f
-            ContinuousTimeRange.percent(30f * (oldMax / 30f).pow(oldPercent / 100f))
+            30f * (oldMax / 30f).pow(oldPercent / 100f)
         }
+        delayManualTimePercent = ContinuousTimeRange.percent(restoredManualMs,storedMode)
         prefs.edit().putBoolean("dub_delay_division_v10", true).apply()
-        delayMode = prefs.getInt("dub_delay_mode", 2).coerceIn(0,2)
+        delayMode = storedMode
         // Clock corrections belong to the current track/session, never to the
         // installed APK or the previous recording. Do not restore stale pitch.
         delayBpmCorrection = 0f
@@ -831,7 +835,7 @@ class MainActivity : Activity() {
             .putInt("color_eq",colorEq).putInt("color_iso",colorIso).putInt("color_filters",colorFilters).putInt("color_master",colorMaster).putInt("color_reverb",colorReverb).putInt("color_delay",colorDelay).putInt("color_buttons",colorButtons).putInt("color_background",colorBackground).putInt("color_titles",colorTitles).putInt("color_options",colorOptions)
             .putBoolean("eq_on",eqOn).putBoolean("iso_on",isoOn).putBoolean("filters_on",filtersOn).putFloat("gain",gain).putFloat("ui_scale",uiScale)
             .putBoolean("default_settings_on_start",defaultSettingsOnStart)
-            .putBoolean("reverb_on",reverbOn).putInt("reverb_fade_ms",reverbFadeMs).putInt("reverb_mix",reverbMix).putInt("reverb_size_t2",reverbSize).putInt("reverb_beat_percent",reverbBeatPercent).putInt("reverb_feedback",reverbFeedbackPercent).putInt("reverb_color",reverbColorPercent).putInt("reverb_hp_hz",reverbHpHz).putInt("reverb_lp_hz",reverbLpHz).putInt("reverb_delay_mix",delayMix).putInt("beat_fx_delay_feedback",delayFeedbackPercent).putInt("beat_fx_send_tone_v10",delayTonePercent).putInt("beat_fx_historical_bands",historicalFxBands).putBoolean("reverb_low_enabled",reverbLowEnabled).putBoolean("reverb_mid_enabled",reverbMidEnabled).putBoolean("reverb_high_enabled",reverbHighEnabled).putFloat("reverb_delay_bpm",delayBpm).putFloat("reverb_delay_tap_bpm",delayTapBpm).putFloat("reverb_delay_bpm_correction",delayBpmCorrection).putBoolean("auto_bpm_enabled",autoBpmEnabled).putBoolean("dub_delay_on",delayOn).putInt("dub_delay_fade_ms",delayFadeMs).putInt("dub_delay_division",delayDivision).putInt("dub_delay_mode",delayMode).putInt("beat_fx_selected",selectedBeatFx).putBoolean("dub_delay_manual_mode",delayManualMode).putFloat("dub_delay_balanced_time_percent",delayManualTimePercent)
+            .putBoolean("reverb_on",reverbOn).putInt("reverb_fade_ms",reverbFadeMs).putInt("reverb_mix",reverbMix).putInt("reverb_size_t2",reverbSize).putInt("reverb_beat_percent",reverbBeatPercent).putInt("reverb_feedback",reverbFeedbackPercent).putInt("reverb_color",reverbColorPercent).putInt("reverb_hp_hz",reverbHpHz).putInt("reverb_lp_hz",reverbLpHz).putInt("reverb_delay_mix",delayMix).putInt("beat_fx_delay_feedback",delayFeedbackPercent).putInt("beat_fx_send_tone_v10",delayTonePercent).putInt("beat_fx_historical_bands",historicalFxBands).putBoolean("reverb_low_enabled",reverbLowEnabled).putBoolean("reverb_mid_enabled",reverbMidEnabled).putBoolean("reverb_high_enabled",reverbHighEnabled).putFloat("reverb_delay_bpm",delayBpm).putFloat("reverb_delay_tap_bpm",delayTapBpm).putFloat("reverb_delay_bpm_correction",delayBpmCorrection).putBoolean("auto_bpm_enabled",autoBpmEnabled).putBoolean("dub_delay_on",delayOn).putInt("dub_delay_fade_ms",delayFadeMs).putInt("dub_delay_division",delayDivision).putInt("dub_delay_mode",delayMode).putInt("beat_fx_selected",selectedBeatFx).putBoolean("dub_delay_manual_mode",delayManualMode).putFloat("dub_delay_balanced_time_percent",ContinuousTimeRange.percent(manualDelayTimeMs())).putFloat("dub_delay_profile_time_ms",manualDelayTimeMs())
             .apply {
                 for(i in 0..2){putFloat("eq_$i",eq[i]);putFloat("iso_$i",iso[i])}
                 putFloat("eq_3",eq[3]).putBoolean("eq_double_mid",eqDoubleMid)
@@ -2300,10 +2304,9 @@ class MainActivity : Activity() {
                     val previousManualTimeMs = if (delayManualMode) manualDelayTimeMs() else 0f
                     selectedBeatFx = index
                     delayMode = index
-                    if (delayManualMode) {
-                        delayManualTimePercent = timePercentForManualDelayMs(previousManualTimeMs, index)
-                        delayTimeDial?.setValueExternally(delayManualTimePercent)
-                    }
+                    delayManualTimePercent = if (delayManualMode) timePercentForManualDelayMs(previousManualTimeMs,index)
+                        else timePercentForBeatDelayMs(fxPeriodMsForDivision(delayDivision))
+                    delayTimeDial?.setValueExternally(delayManualTimePercent)
                     paintModeButtons()
                     scheduleFxSave()
                 }
